@@ -5,7 +5,7 @@
 
 - 扩展 ID：`local.cpptools-host-unlock`
 - 版本：`1.0.0`
-- 体积：单文件 VSIX 约 53 KB，零依赖、无网络请求、无遥测
+- 体积：单文件 VSIX 约 57 KB，零依赖、无网络请求、无遥测
 - 已实测宿主：Cursor 3.33.23（产品名 Grok Build，`vscode.env.appName = "Cursor"`），Windows x64
 
 ---
@@ -196,7 +196,7 @@ cp.spawn = function (command, args, options) {
 ```powershell
 # Cursor（Windows 默认路径）
 $cli = "$env:LOCALAPPDATA\Programs\cursor\resources\app\bin\cursor.cmd"
-cmd /c "`"$cli`" --install-extension `"E:\vscode-cpptools\artifacts\cpptools-companion\cpptools-host-unlock-1.0.0.vsix`" --force"
+cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-host-unlock-1.0.0.vsix`" --force"
 
 # VS Code / VSCodium 同理，把 $cli 换成各自的 bin\code.cmd
 ```
@@ -233,12 +233,13 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-host-unlock"
 
 | 设置 | 默认 | 说明 |
 | --- | --- | --- |
-| `cpptoolsHostUnlock.enabled` | `true` | 总开关。关掉后不装任何钩子 |
+| `cpptoolsHostUnlock.enabled` | `true` | 总开关。修改后**立即生效，无需重载窗口**：关掉时钩子停止改写（退化为透传），打开时自动恢复 |
 | `cpptoolsHostUnlock.autoRestart` | `true` | cpptools 先激活时，是否自动重启一次语言服务让钩子生效 |
+| `cpptoolsHostUnlock.watchSeconds` | `90` | 激活后监视 cpptools 启动多久（10–600 秒）。超过窗口才打开 `.cpp`，可手动执行「重启语言服务」命令 |
 
 | 命令 | 作用 |
 | --- | --- |
-| `C/C++ Host Unlock: 显示状态` | 打印宿主名、cpptools 状态、两层钩子命中数 |
+| `C/C++ Host Unlock: 显示状态` | 打印宿主名、开关状态、cpptools 状态、两层钩子命中数、监视窗口 |
 | `C/C++ Host Unlock: 重启 C/C++ 语言服务` | 手动 `taskkill` 语言服务器，触发 cpptools 重建并重新经过钩子 |
 
 ## 7. 常见问题
@@ -246,6 +247,8 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-host-unlock"
 **装完没反应？**
 先重载窗口。若仍不行，看日志：一行都没有说明扩展没激活（检查是否被禁用/是否装在了远端）；
 有 `hooks 就绪` 但没有 `module hook`，说明 cpptools 当时还没激活 —— 打开一个 `.cpp` 再看。
+若打开 `.cpp` 时已超过 `watchSeconds` 监视窗口，晚到兜底不会自动触发，执行一次
+`C/C++ Host Unlock: 重启 C/C++ 语言服务` 即可。
 
 **弹了「需要重载一次窗口」？**
 说明 cpptools 抢在扩展前面加载并且已经进了 failsafe 状态。点「重载窗口」一次即可，之后不会反复出现。
@@ -263,31 +266,36 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-host-unlock"
 
 **它会不会修改我的文件 / 联网？**
 不。内存里替换字符串 + 改写进程流；不写任何文件（除了自己的日志），不发任何网络请求。
+日志在 `%TEMP%\cpptools-hostunlock.log`，超过 1 MB 时自动轮转为 `.log.old`。
 
 ## 8. 自己构建与测试
 
 ```
 cpptools-companion/
 ├─ build-vsix.ps1                 # 打包：zip 条目用 / 分隔，PowerShell 5.1 可用
-├─ make-icon.py                   # 生成 icon.png（Pillow，4x 超采样）
+├─ make-icon.py                   # 生成 icon-preview.png（Pillow）；--rebuild-icon 可重建图标
 ├─ extension/                     # VSIX 里的 extension/ 目录
 │  ├─ package.json                # "icon", activationEvents ["*"], extensionKind ["workspace"]
-│  ├─ extension.js                # 激活、顺序监视、晚到兜底、命令注册
-│  ├─ lib/hostpatch.js            # 两层钩子 + LSP 帧改写
+│  ├─ extension.js                # 激活、顺序监视、配置热更新、命令注册
+│  ├─ lib/hostpatch.js            # 两层钩子 + LSP 帧改写 + 运行时开关
 │  ├─ icon.png
 │  └─ README.md                   # 与本文同源
 ├─ test/
 │  ├─ lsp-hook-test.js            # 拿真 cpptools.exe 做 A/B 协议测试
-│  ├─ module-hook-test.js         # 模块层单测（假 bundle，验证内存改写）
-│  ├─ dump-settings.py            # 从 settings.ts 生成类型正确的 settings 给测试用
-│  └─ settings.json
+│  ├─ module-hook-test.js         # 模块层测试（自动找本机 cpptools，找不到则降级）
+│  ├─ dump-settings.py            # 可选：按新版 settings 结构重新生成 settings.json
+│  └─ settings.json               # 已签入，测试直接使用
 ├─ ANALYSIS.md                    # 可行性分析 + 证据表
-└─ evidence-hostunlock.log        # 真实宿主跑通日志
+└─ cpptools-host-unlock-1.0.0.vsix
 ```
 
 ```powershell
 # 打包
 & .\build-vsix.ps1
+
+# 模块层单测：自动在 ~/.cursor、~/.vscode 等目录找本机 cpptools，
+# 也可用 OFFICIAL_MAIN_JS 指定 main.js 路径；找不到时降级到假 bundle 用例。
+node .\test\module-hook-test.js       # RESULT: PASS
 
 # A/B 协议测试（对照组应被拒绝，钩子组应放行）
 $node = "C:\Users\unittec\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
