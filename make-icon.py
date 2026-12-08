@@ -3,7 +3,7 @@
 在原始徽标（圆形、上下紫色块、中间白色 "C/C++" 横带）的基础上，于下方紫色块里
 加一把白色开锁图形，表示"解锁"，不改变原图的其余部分。
 
-    python make-icon.py                  # 生成 extension/icon.png + icon-preview.png
+    python make-icon.py                  # 生成 extension/icon.png
     python make-icon.py --debug          # 额外输出锁区域放大图，便于检查
 
 依赖：Pillow。所有绘制在 8 倍画布上完成，最后 LANCZOS 缩小，保证边缘平滑。
@@ -16,7 +16,6 @@ from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "LanguageCCPP_color_128x.png")
 OUT_ICON = os.path.join(HERE, "extension", "icon.png")
-OUT_PREVIEW = os.path.join(HERE, "icon-preview.png")
 OUT_DEBUG = os.path.join(HERE, "_lock-debug.png")
 
 SRC_SIZE = 128
@@ -87,26 +86,11 @@ def build_icon():
     return big.resize((OUT_SIZE, OUT_SIZE), Image.LANCZOS)
 
 
-def build_preview(icon):
-    sizes = (256, 128, 64, 48, 32, 16)
-    pad, gap = 12, 16
-    width = sum(sizes) + gap * (len(sizes) - 1) + pad * 2
-    height = max(sizes) + pad * 2
-    sheet = Image.new("RGBA", (width, height), (250, 250, 252, 255))
-    x = pad
-    for s in sizes:
-        sheet.alpha_composite(icon.resize((s, s), Image.LANCZOS), (x, (height - s) // 2))
-        x += s + gap
-    return sheet
-
-
 def main():
     icon = build_icon()
     os.makedirs(os.path.dirname(OUT_ICON), exist_ok=True)
     icon.save(OUT_ICON, "PNG")
-    build_preview(icon).save(OUT_PREVIEW, "PNG")
     print("wrote", OUT_ICON, icon.size)
-    print("wrote", OUT_PREVIEW)
 
     if "--debug" in sys.argv:
         icon.crop((88, 176, 168, 256)).resize((320, 320), Image.NEAREST).save(OUT_DEBUG)

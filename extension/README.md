@@ -280,7 +280,7 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 ```
 vscode-cpptools-companion/
 ├─ build-vsix.ps1                 # 打包：zip 条目用 / 分隔，PowerShell 5.1 可用
-├─ make-icon.py                   # 由 LanguageCCPP_color_128x.png 生成 icon.png 与预览图
+├─ make-icon.py                   # 由 LanguageCCPP_color_128x.png 生成 icon.png
 ├─ extension/                     # VSIX 里的 extension/ 目录
 │  ├─ package.json                # "icon", activationEvents ["*"], extensionKind ["workspace"]
 │  ├─ extension.js                # 激活、顺序监视、配置热更新、命令注册
@@ -290,7 +290,6 @@ vscode-cpptools-companion/
 ├─ test/
 │  ├─ lsp-hook-test.js            # 拿真 cpptools.exe 做 A/B 协议测试
 │  ├─ module-hook-test.js         # 模块层测试（自动找本机 cpptools，找不到则降级）
-│  ├─ dump-settings.py            # 可选：按新版 settings 结构重新生成 settings.json
 │  └─ settings.json               # 已签入，测试直接使用
 ├─ ANALYSIS.md                    # 可行性分析 + 证据表
 ├─ LanguageCCPP_color_128x.png    # 图标源素材

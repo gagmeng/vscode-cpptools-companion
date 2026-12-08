@@ -2,8 +2,8 @@
 *.vsix
 *.zip
 
-# 预览/临时图
-icon-preview.png
+# 图标调试输出（make-icon.py --debug）
+_lock-debug.png
 
 # 日志
 *.log

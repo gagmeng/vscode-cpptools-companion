@@ -116,8 +116,7 @@ cmd /c "`"$cli`" --install-extension `"<官方 cpptools 的 vsix 路径>`" --for
 vscode-cpptools-companion/
 ├─ cpptools-companion-1.0.0.vsix       打包产物
 ├─ build-vsix.ps1                      重新打包（zip 条目用 / 分隔）
-├─ make-icon.py                        由 LanguageCCPP_color_128x.png 生成 icon.png 与预览图
-├─ icon-preview.png                    多尺寸预览（256/128/64/48/32/16）
+├─ make-icon.py                        由 LanguageCCPP_color_128x.png 生成 icon.png
 ├─ LanguageCCPP_color_128x.png         图标源素材
 ├─ extension.vsixmanifest
 ├─ [Content_Types].xml
@@ -134,6 +133,5 @@ vscode-cpptools-companion/
 └─ test/
    ├─ lsp-hook-test.js                 真 cpptools.exe 的 A/B 协议测试
    ├─ module-hook-test.js              模块层测试（自动定位本机 cpptools）
-   ├─ dump-settings.py                 可选：重新生成 settings.json
    └─ settings.json                    已签入，测试直接用
 ```
