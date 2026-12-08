@@ -5,7 +5,7 @@
 
 - 扩展 ID：`local.cpptools-companion`
 - 版本：`1.0.0`
-- 体积：单文件 VSIX 约 57 KB，零依赖、无网络请求、无遥测
+- 体积：单文件 VSIX 约 51 KB，零依赖、无网络请求、无遥测
 - 已实测宿主：Cursor 3.33.23（产品名 Grok Build，`vscode.env.appName = "Cursor"`），Windows x64
 
 ---
@@ -66,7 +66,8 @@
 2. **`VSCODE_PID`、父进程名、可执行文件路径都不参与判定**，只进遥测（而且是哈希过的）。
    所以「伪造父进程 / 改 PID」这类思路没有意义。
 3. **判定发生在服务器进程里，不在扩展 JS 里。** 所以在扩展侧改配置、改设置、改环境变量都没用
-   —— 除非改到发出去的那一帧数据本身。
+   —— 除非改到发出去的那一帧数据本身。想直接篡改 `vscode.env.appName` 也不行：
+   每个扩展拿到的 `env` 是各自新建的对象，改不到 cpptools 那一份。
 
 实测对照（同一个真 `cpptools.exe`，客户端自称 `Cursor`，只切换有没有钩子）：
 
@@ -159,7 +160,7 @@ cp.spawn = function (command, args, options) {
 | `activationEvents: ["*"]` | 本扩展 | 最早期激活，实测比 cpptools 早 **87 秒** |
 | `onLanguage:cpp` | cpptools | 打开 `.cpp` 文件才触发 |
 
-保证不输的三手准备：
+保证不输的三重兜底：
 
 1. 只声明 `*` / `onStartupFinished`，**绝不**声明 `extensionDependencies: ["ms-vscode.cpptools"]`
    —— 那会把 cpptools 反过来激活在先，正好输掉顺序；
@@ -226,6 +227,8 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 1. **看进程**：打开一个 `.cpp` 后，任务管理器里应能看到 `cpptools.exe` 常驻（以前是闪退）。
 2. **看状态命令**：`Ctrl+Shift+P` → `cpptools companion: 显示状态`，输出窗口会打印
    `module hook 命中: N` / `spawn hook 命中: N`，至少一个不为 0 才算真正接管。
+   只命中 module 层时 `spawn` 为 0 属正常：源码已被内存改写，服务器直接以正确名字启动，
+   兜底层无需介入。
 3. **看日志**：`%TEMP%\cpptools-companion.log`（Linux/macOS：`$TMPDIR/cpptools-companion.log`），
    正常应出现 `module hook: 已改写 ...` 或 `spawn hook: initialize.clientInfo.name 已改写`。
 
@@ -271,9 +274,9 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 ## 8. 自己构建与测试
 
 ```
-cpptools-companion/
+vscode-cpptools-companion/
 ├─ build-vsix.ps1                 # 打包：zip 条目用 / 分隔，PowerShell 5.1 可用
-├─ make-icon.py                   # 生成 icon-preview.png（Pillow）；--rebuild-icon 可重建图标
+├─ make-icon.py                   # 由 LanguageCCPP_color_128x.png 生成 icon.png 与预览图
 ├─ extension/                     # VSIX 里的 extension/ 目录
 │  ├─ package.json                # "icon", activationEvents ["*"], extensionKind ["workspace"]
 │  ├─ extension.js                # 激活、顺序监视、配置热更新、命令注册
@@ -286,6 +289,7 @@ cpptools-companion/
 │  ├─ dump-settings.py            # 可选：按新版 settings 结构重新生成 settings.json
 │  └─ settings.json               # 已签入，测试直接使用
 ├─ ANALYSIS.md                    # 可行性分析 + 证据表
+├─ LanguageCCPP_color_128x.png    # 图标源素材
 └─ cpptools-companion-1.0.0.vsix
 ```
 
@@ -293,14 +297,13 @@ cpptools-companion/
 # 打包
 & .\build-vsix.ps1
 
-# 模块层单测：自动在 ~/.cursor、~/.vscode 等目录找本机 cpptools，
+# 模块层测试：自动在 ~/.cursor、~/.vscode 等目录找本机 cpptools，
 # 也可用 OFFICIAL_MAIN_JS 指定 main.js 路径；找不到时降级到假 bundle 用例。
 node .\test\module-hook-test.js       # RESULT: PASS
 
 # A/B 协议测试（对照组应被拒绝，钩子组应放行）
-$node = "C:\Users\unittec\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
-$env:USE_HOOK = '0'; & $node .\test\lsp-hook-test.js     # licenseBlocked: true
-$env:USE_HOOK = '1'; & $node .\test\lsp-hook-test.js     # licenseBlocked: false
+$env:USE_HOOK = '0'; node .\test\lsp-hook-test.js     # licenseBlocked: true
+$env:USE_HOOK = '1'; node .\test\lsp-hook-test.js     # licenseBlocked: false
 ```
 
 ## 9. 友情链接

@@ -1,10 +1,13 @@
 # 能不能用「新写一个 VSIX」代替「打补丁 cpptools」？—— 能，已实现并实测
 
-结论先说：**可以，而且已经在你这台机器的 Cursor 3.33.23 上跑通了**。
+结论先说：**可以。早期 `cpptools-host-unlock` 版本已在 Cursor 3.33.23 上实机验证通过**，
+本文记录的就是那次验证的结论与证据。
 思路不是去改 `ms-vscode.cpptools` 的任何文件，而是在**运行时**把客户端发出去的那一帧 LSP 数据里的
 `clientInfo.name` 改成微软白名单里的名字。判定完全发生在数据上，改数据就行，不必改代码文件。
 
-产物：`cpptools-companion-1.0.0.vsix`（约 57 KB，已装进 Cursor）。
+产物：`cpptools-companion-1.0.0.vsix`（约 51 KB）。下文证据均来自早期 `cpptools-host-unlock`
+版本的实机运行；改名后的 `cpptools-companion` 包尚未实机安装，其行为与前者相同（仅改了名称、
+图标与命令文案）。
 
 ---
 
@@ -46,7 +49,7 @@ cpptools.exe  initialize handler
 
 命令：`node test/lsp-hook-test.js` / `USE_HOOK=0 node test/lsp-hook-test.js`
 
-### 2.2 模块层单测
+### 2.2 模块层测试
 
 `node test/module-hook-test.js`：把官方的 `main.js` 通过钩子编译后，导出的
 `clientInfo.name` 变成 `"Visual Studio Code"`，而磁盘上的文件保持 `name: vscode_1.env.appName,` 原样。
@@ -75,7 +78,7 @@ cpptools.exe  initialize handler
 ## 3. 唯一的真实约束：激活顺序
 
 模块层要求「本扩展先于 cpptools 被 require」。实测 `activationEvents: ["*"]` 比
-`onLanguage:cpp` 早 **87 秒**，正常稳赢。仍然做了三手兜底：
+`onLanguage:cpp` 早 **87 秒**，正常稳赢。仍然做了三重兜底：
 
 1. `*` + `onStartupFinished` 双事件，最早阶段激活；
 2. 严格**不**声明 `extensionDependencies`（否则 cpptools 抢先激活）；
@@ -84,7 +87,7 @@ cpptools.exe  initialize handler
    仍不成就提示「重载窗口」一次。
 
 `extensionKind: ["workspace"]` 是必须的：cpptools 跑在 workspace 扩展宿主里，
-Remote-SSH / WSL 场景下本扩展也要跟到远端去，才能共享同一个 `Module` / `child_process`。
+Remote-SSH / WSL / Dev Container 场景下本扩展也要跟到远端去，才能共享同一个 `Module` / `child_process`。
 
 ## 4. 和「补丁 VSIX」怎么选
 
@@ -97,24 +100,25 @@ Remote-SSH / WSL 场景下本扩展也要跟到远端去，才能共享同一个
 
 两个可以同时装：补丁已在时模块层不命中（源码已经是目标值），spawn 层改写同样的值，幂等无副作用。
 
-回滚/切换命令：
+回滚 / 切换命令（把包路径换成你自己保存的位置）：
 
 ```powershell
 $cli = "$env:LOCALAPPDATA\Programs\cursor\resources\app\bin\cursor.cmd"
 # 回到补丁版
-cmd /c "`"$cli`" --install-extension `"E:\ms-vscode.cpptools-1.36.0-win32-x64-patched.vsix`" --force"
-# 或者回到官方版（配合 companion 使用）
-cmd /c "`"$cli`" --install-extension `"E:\ms-vscode.cpptools-1.36.0@win32-x64.vsix`" --force"
+cmd /c "`"$cli`" --install-extension `"<补丁版 cpptools 的 vsix 路径>`" --force"
+# 或者回到官方版（配合本扩展使用）
+cmd /c "`"$cli`" --install-extension `"<官方 cpptools 的 vsix 路径>`" --force"
 ```
 
 ## 5. 文件清单
 
 ```
-cpptools-companion/
-├─ cpptools-companion-1.0.0.vsix     打包产物（已安装）
+vscode-cpptools-companion/
+├─ cpptools-companion-1.0.0.vsix       打包产物
 ├─ build-vsix.ps1                      重新打包（zip 条目用 / 分隔）
-├─ make-icon.py                        生成 icon-preview.png（Pillow）；--rebuild-icon 重建图标
+├─ make-icon.py                        由 LanguageCCPP_color_128x.png 生成 icon.png 与预览图
 ├─ icon-preview.png                    多尺寸预览（256/128/64/48/32/16）
+├─ LanguageCCPP_color_128x.png         图标源素材
 ├─ extension.vsixmanifest
 ├─ [Content_Types].xml
 ├─ README.md                           用户向说明
