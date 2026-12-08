@@ -86,8 +86,8 @@ function transformBundleSource(code, warn) {
 
 function installModuleHook(log) {
     const Module = require('module');
-    if (Module.__cpptoolsHostUnlockModule) {
-        return Module.__cpptoolsHostUnlockModule;
+    if (Module.__cpptoolsCompanionModule) {
+        return Module.__cpptoolsCompanionModule;
     }
     const original = Module._extensions['.js'];
     const state = {
@@ -113,7 +113,7 @@ function installModuleHook(log) {
         return original(module, filename);
     };
 
-    Module.__cpptoolsHostUnlockModule = state;
+    Module.__cpptoolsCompanionModule = state;
     return state;
 }
 
@@ -220,8 +220,8 @@ function attachRewrite(child, log) {
  */
 function installSpawnHook(log) {
     const cp = require('child_process');
-    if (cp.__cpptoolsHostUnlockSpawn) {
-        return cp.__cpptoolsHostUnlockSpawn;
+    if (cp.__cpptoolsCompanionSpawn) {
+        return cp.__cpptoolsCompanionSpawn;
     }
     const original = cp.spawn;
     const state = {
@@ -242,7 +242,7 @@ function installSpawnHook(log) {
         return child;
     };
 
-    cp.__cpptoolsHostUnlockSpawn = state;
+    cp.__cpptoolsCompanionSpawn = state;
     return state;
 }
 

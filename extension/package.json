@@ -29,28 +29,28 @@
   "contributes": {
     "commands": [
       {
-        "command": "cpptoolsHostUnlock.status",
+        "command": "cpptoolsCompanion.status",
         "title": "cpptools companion: 显示状态"
       },
       {
-        "command": "cpptoolsHostUnlock.restartServer",
+        "command": "cpptoolsCompanion.restartServer",
         "title": "cpptools companion: 重启 C/C++ 语言服务"
       }
     ],
     "configuration": {
       "title": "cpptools companion",
       "properties": {
-        "cpptoolsHostUnlock.enabled": {
+        "cpptoolsCompanion.enabled": {
           "type": "boolean",
           "default": true,
           "description": "启用运行时补丁（内存改写 + LSP 帧改写），不修改磁盘上的 cpptools 文件。"
         },
-        "cpptoolsHostUnlock.autoRestart": {
+        "cpptoolsCompanion.autoRestart": {
           "type": "boolean",
           "default": true,
           "description": "当 ms-vscode.cpptools 先于本扩展激活时，自动重启一次 C/C++ 语言服务，让补丁立即生效。"
         },
-        "cpptoolsHostUnlock.watchSeconds": {
+        "cpptoolsCompanion.watchSeconds": {
           "type": "number",
           "default": 90,
           "minimum": 10,

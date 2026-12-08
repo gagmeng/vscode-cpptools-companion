@@ -5,7 +5,7 @@
 
 - 扩展 ID：`local.cpptools-companion`
 - 版本：`1.0.0`
-- 体积：单文件 VSIX 约 51 KB，零依赖、无网络请求、无遥测
+- 体积：单文件 VSIX 约 52 KB，零依赖、无网络请求、无遥测
 - 已实测宿主：Cursor 3.33.23（产品名 Grok Build，`vscode.env.appName = "Cursor"`），Windows x64
 
 ---
@@ -236,14 +236,18 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 
 | 设置 | 默认 | 说明 |
 | --- | --- | --- |
-| `cpptoolsHostUnlock.enabled` | `true` | 总开关。修改后**立即生效，无需重载窗口**：关掉时钩子停止改写（退化为透传），打开时自动恢复 |
-| `cpptoolsHostUnlock.autoRestart` | `true` | cpptools 先激活时，是否自动重启一次语言服务让钩子生效 |
-| `cpptoolsHostUnlock.watchSeconds` | `90` | 激活后监视 cpptools 启动多久（10–600 秒）。超过窗口才打开 `.cpp`，可手动执行「重启语言服务」命令 |
+| `cpptoolsCompanion.enabled` | `true` | 总开关。修改后**立即生效，无需重载窗口**：关掉时钩子停止改写（退化为透传），打开时自动恢复 |
+| `cpptoolsCompanion.autoRestart` | `true` | cpptools 先激活时，是否自动重启一次语言服务让钩子生效 |
+| `cpptoolsCompanion.watchSeconds` | `90` | 激活后监视 cpptools 启动多久（10–600 秒）。超过窗口才打开 `.cpp`，可手动执行「重启语言服务」命令 |
 
 | 命令 | 作用 |
 | --- | --- |
 | `cpptools companion: 显示状态` | 打印宿主名、开关状态、cpptools 状态、两层钩子命中数、监视窗口 |
 | `cpptools companion: 重启 C/C++ 语言服务` | 手动 `taskkill` 语言服务器，触发 cpptools 重建并重新经过钩子 |
+
+> **从旧版升级的用户注意**：配置项前缀已由 `cpptoolsHostUnlock.*` 改为 `cpptoolsCompanion.*`。
+> 旧版写在 `settings.json` 里的 `"cpptoolsHostUnlock.enabled"` 等键**不会被读取**，
+> 需要手动改名，否则实际生效的是默认值。在新版设置界面里改一次会自动写成新键。
 
 ## 7. 常见问题
 

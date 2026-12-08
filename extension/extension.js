@@ -31,7 +31,7 @@ function log(message) {
 }
 
 function configOf() {
-    return vscode.workspace.getConfiguration('cpptoolsHostUnlock');
+    return vscode.workspace.getConfiguration('cpptoolsCompanion');
 }
 
 function isEnabled(config) {
@@ -180,10 +180,10 @@ function activate(context) {
         enableHooks();
         startWatch();
     } else {
-        log('已被 cpptoolsHostUnlock.enabled=false 禁用（未安装钩子）');
+        log('已被 cpptoolsCompanion.enabled=false 禁用（未安装钩子）');
     }
 
-    context.subscriptions.push(vscode.commands.registerCommand('cpptoolsHostUnlock.status', async () => {
+    context.subscriptions.push(vscode.commands.registerCommand('cpptoolsCompanion.status', async () => {
         const text = statusText(moduleState, spawnState);
         log(text);
         channel.show(true);
@@ -194,13 +194,13 @@ function activate(context) {
         return text;
     }));
 
-    context.subscriptions.push(vscode.commands.registerCommand('cpptoolsHostUnlock.restartServer', async () => {
+    context.subscriptions.push(vscode.commands.registerCommand('cpptoolsCompanion.restartServer', async () => {
         log('手动重启 C/C++ 语言服务');
         await hostpatch.killCpptoolsServers(log);
     }));
 
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
-        if (!e.affectsConfiguration('cpptoolsHostUnlock')) {
+        if (!e.affectsConfiguration('cpptoolsCompanion')) {
             return;
         }
         const config = configOf();

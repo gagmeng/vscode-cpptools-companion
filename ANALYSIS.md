@@ -5,7 +5,7 @@
 思路不是去改 `ms-vscode.cpptools` 的任何文件，而是在**运行时**把客户端发出去的那一帧 LSP 数据里的
 `clientInfo.name` 改成微软白名单里的名字。判定完全发生在数据上，改数据就行，不必改代码文件。
 
-产物：`cpptools-companion-1.0.0.vsix`（约 51 KB）。下文证据均来自早期 `cpptools-host-unlock`
+产物：`cpptools-companion-1.0.0.vsix`（约 52 KB）。下文证据均来自早期 `cpptools-host-unlock`
 版本的实机运行；改名后的 `cpptools-companion` 包尚未实机安装，其行为与前者相同（仅改了名称、
 图标与命令文案）。
 
