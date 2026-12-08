@@ -174,16 +174,26 @@ cp.spawn = function (command, args, options) {
 
 ### 3.5 真实宿主端到端日志
 
-条件：`dist/src/main.js` 是**官方原文**，只装本扩展。
+条件：Cursor 3.33.23，`ms-vscode.cpptools@1.36.0` 的 `dist/src/main.js` 是**官方原文**
+（`name: vscode_1.env.appName,` 计 1 处，`name: "Visual Studio Code",` 计 0 处），
+只装 `local.cpptools-companion@1.0.0`，打开一个含 `.cpp` 的文件夹工作区。
 
 ```
-15:52:55  activate v1.0.0 | appName="Cursor"
-15:52:55  hooks 就绪 (module=0, spawn=0)
-15:54:22  module hook: 已改写 ...\ms-vscode.cpptools-1.36.0\dist\src\main.js   ← 内存里改的
-15:54:27  cpptools.exe / cpptools-srv / cpptools-srv2 ×2 启动，并持续存活      ← 没被拒
+09:44:36  activate v1.0.0 | appName="Cursor"
+09:44:36  hooks 就绪 (module=0, spawn=0)
+09:46:07  监视结束：module=0, spawn=0
+09:48:45  module hook: 已改写 ...\ms-vscode.cpptools-1.36.0\dist\src\main.js   ← 内存里改的
 ```
 
-事后复查磁盘：`name: vscode_1.env.appName,` 仍在，`name: "Visual Studio Code",` 为 0 —— 文件从未被改动。
+`module hook` 命中后，`cpptools.exe` / `cpptools-srv` / `cpptools-srv2` 启动并持续存活
+（峰值 `cpptools.exe` ×2、`srv` ×1、`srv2` ×9，随后按空闲回收缩减到 `exe` ×2、`srv` ×1、`srv2` ×2）。
+
+事后复查磁盘：`name: vscode_1.env.appName,` 仍为 1 处，`name: "Visual Studio Code",` 为 0 处 —— 文件从未被改动。
+
+> 日志里 `监视结束` 早于 `module hook` 是正常现象：扩展随工作区打开而激活，cpptools 要等
+> `.cpp` 真正在编辑器里打开才激活，中间可能超过默认 90 秒的监视窗口。模块层钩子是常驻的
+> `Module._extensions` 改写，不依赖监视逻辑，cpptools 后到同样会命中。想让晚到场景也自动
+> 补救，调大 `cpptoolsCompanion.watchSeconds` 即可。
 
 ## 4. 安装与使用
 
