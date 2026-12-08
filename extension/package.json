@@ -1,0 +1,63 @@
+{
+  "name": "cpptools-host-unlock",
+  "displayName": "C/C++ Host Unlock (cpptools in Cursor / Windsurf / VSCodium)",
+  "description": "让 ms-vscode.cpptools 在非微软宿主（Cursor、Windsurf、VSCodium、Trae 等）里正常启动语言服务，不修改 cpptools 的任何安装文件。",
+  "icon": "icon.png",
+  "version": "1.0.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "cpptools",
+    "cursor",
+    "intellisense",
+    "cpp"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "*",
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "cpptoolsHostUnlock.status",
+        "title": "C/C++ Host Unlock: 显示状态"
+      },
+      {
+        "command": "cpptoolsHostUnlock.restartServer",
+        "title": "C/C++ Host Unlock: 重启 C/C++ 语言服务"
+      }
+    ],
+    "configuration": {
+      "title": "C/C++ Host Unlock",
+      "properties": {
+        "cpptoolsHostUnlock.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "启用运行时补丁（内存改写 + LSP 帧改写），不修改磁盘上的 cpptools 文件。"
+        },
+        "cpptoolsHostUnlock.autoRestart": {
+          "type": "boolean",
+          "default": true,
+          "description": "当 ms-vscode.cpptools 先于本扩展激活时，自动重启一次 C/C++ 语言服务，让补丁立即生效。"
+        },
+        "cpptoolsHostUnlock.watchSeconds": {
+          "type": "number",
+          "default": 90,
+          "minimum": 10,
+          "maximum": 600,
+          "description": "激活后监视 cpptools 启动多久（秒），用于在它先加载时补救。超过这个窗口才打开 C/C++ 文件则不再自动处理，可手动执行「重启 C/C++ 语言服务」命令。"
+        }
+      }
+    }
+  }
+}
