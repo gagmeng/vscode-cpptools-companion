@@ -4,7 +4,7 @@
 思路不是去改 `ms-vscode.cpptools` 的任何文件，而是在**运行时**把客户端发出去的那一帧 LSP 数据里的
 `clientInfo.name` 改成微软白名单里的名字。判定完全发生在数据上，改数据就行，不必改代码文件。
 
-产物：`cpptools-host-unlock-1.0.0.vsix`（约 57 KB，已装进 Cursor）。
+产物：`cpptools-companion-1.0.0.vsix`（约 57 KB，已装进 Cursor）。
 
 ---
 
@@ -65,8 +65,9 @@ cpptools.exe  initialize handler
 
 - `cpptools.exe` 起来后**没有退出**（打补丁前，它在 `initialize` 之后立刻收到 `shouldShutdown` 自行结束）；
 - 事后复查磁盘：`name: vscode_1.env.appName,` 仍在，`name: "Visual Studio Code",` 为 0 → **文件从未被改**；
-- 日志原样留档：运行时写入 `%TEMP%\cpptools-hostunlock.log`；归类存档的实测日志
+- 日志原样留档：运行时写入 `%TEMP%\cpptools-companion.log`；归类存档的实测日志
   以 `evidence-hostunlock.log` 命名，但不随仓库分发（见 `.gitignore` 的 `*.log`）。
+  该归档名沿用早期代号，仅为与旧证据文件对应。
 
 顺带确认一件事：你这台机器的窗口标题是 **Grok Build**（Cursor 3.33.23 的产品名），但
 `vscode.env.appName` 仍是 `"Cursor"` —— 白名单两个值都不匹配，所以限制照旧触发。
@@ -109,8 +110,8 @@ cmd /c "`"$cli`" --install-extension `"E:\ms-vscode.cpptools-1.36.0@win32-x64.vs
 ## 5. 文件清单
 
 ```
-cpptools-host-unlock/
-├─ cpptools-host-unlock-1.0.0.vsix     打包产物（已安装）
+cpptools-companion/
+├─ cpptools-companion-1.0.0.vsix     打包产物（已安装）
 ├─ build-vsix.ps1                      重新打包（zip 条目用 / 分隔）
 ├─ make-icon.py                        生成 icon-preview.png（Pillow）；--rebuild-icon 重建图标
 ├─ icon-preview.png                    多尺寸预览（256/128/64/48/32/16）

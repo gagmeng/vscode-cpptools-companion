@@ -1,6 +1,6 @@
 {
-  "name": "cpptools-host-unlock",
-  "displayName": "C/C++ Host Unlock (cpptools in Cursor / Windsurf / VSCodium)",
+  "name": "cpptools-companion",
+  "displayName": "cpptools companion",
   "description": "让 ms-vscode.cpptools 在非微软宿主（Cursor、Windsurf、VSCodium、Trae 等）里正常启动语言服务，不修改 cpptools 的任何安装文件。",
   "icon": "icon.png",
   "version": "1.0.0",
@@ -30,15 +30,15 @@
     "commands": [
       {
         "command": "cpptoolsHostUnlock.status",
-        "title": "C/C++ Host Unlock: 显示状态"
+        "title": "cpptools companion: 显示状态"
       },
       {
         "command": "cpptoolsHostUnlock.restartServer",
-        "title": "C/C++ Host Unlock: 重启 C/C++ 语言服务"
+        "title": "cpptools companion: 重启 C/C++ 语言服务"
       }
     ],
     "configuration": {
-      "title": "C/C++ Host Unlock",
+      "title": "cpptools companion",
       "properties": {
         "cpptoolsHostUnlock.enabled": {
           "type": "boolean",

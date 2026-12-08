@@ -8,7 +8,7 @@
 #>
 param(
     [string]$SourceDir = $PSScriptRoot,
-    [string]$OutVsix = (Join-Path $PSScriptRoot 'cpptools-host-unlock-1.0.0.vsix')
+    [string]$OutVsix = (Join-Path $PSScriptRoot 'cpptools-companion-1.0.0.vsix')
 )
 
 $ErrorActionPreference = 'Stop'

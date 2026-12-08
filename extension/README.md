@@ -1,9 +1,9 @@
-# C/C++ Host Unlock
+# cpptools companion
 
 > 让官方 **ms-vscode.cpptools** 在 Cursor / Windsurf / VSCodium / Trae / Grok Build 这类非微软宿主里
 > 正常启动 C/C++ 语言服务 —— **不修改 cpptools 的任何安装文件**。
 
-- 扩展 ID：`local.cpptools-host-unlock`
+- 扩展 ID：`local.cpptools-companion`
 - 版本：`1.0.0`
 - 体积：单文件 VSIX 约 57 KB，零依赖、无网络请求、无遥测
 - 已实测宿主：Cursor 3.33.23（产品名 Grok Build，`vscode.env.appName = "Cursor"`），Windows x64
@@ -189,14 +189,14 @@ cp.spawn = function (command, args, options) {
 ### 4.1 安装
 
 在 Cursor 里：`Ctrl+Shift+X` → 扩展面板右上角 `...` → **Install from VSIX…** → 选
-`cpptools-host-unlock-1.0.0.vsix`。
+`cpptools-companion-1.0.0.vsix`。
 
 命令行安装：
 
 ```powershell
 # Cursor（Windows 默认路径）
 $cli = "$env:LOCALAPPDATA\Programs\cursor\resources\app\bin\cursor.cmd"
-cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-host-unlock-1.0.0.vsix`" --force"
+cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.0.vsix`" --force"
 
 # VS Code / VSCodium 同理，把 $cli 换成各自的 bin\code.cmd
 ```
@@ -213,7 +213,7 @@ cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-host-unlock-1.0.0.vsix`" --
 ### 4.3 卸载 / 回滚
 
 ```powershell
-cmd /c "`"$cli`" --uninstall-extension local.cpptools-host-unlock"
+cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 ```
 
 卸载后行为立即回到原样（本扩展不改任何持久化状态）。若你同时装了补丁版 cpptools，
@@ -224,9 +224,9 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-host-unlock"
 三种办法，任选：
 
 1. **看进程**：打开一个 `.cpp` 后，任务管理器里应能看到 `cpptools.exe` 常驻（以前是闪退）。
-2. **看状态命令**：`Ctrl+Shift+P` → `C/C++ Host Unlock: 显示状态`，输出窗口会打印
+2. **看状态命令**：`Ctrl+Shift+P` → `cpptools companion: 显示状态`，输出窗口会打印
    `module hook 命中: N` / `spawn hook 命中: N`，至少一个不为 0 才算真正接管。
-3. **看日志**：`%TEMP%\cpptools-hostunlock.log`（Linux/macOS：`$TMPDIR/cpptools-hostunlock.log`），
+3. **看日志**：`%TEMP%\cpptools-companion.log`（Linux/macOS：`$TMPDIR/cpptools-companion.log`），
    正常应出现 `module hook: 已改写 ...` 或 `spawn hook: initialize.clientInfo.name 已改写`。
 
 ## 6. 设置项与命令
@@ -239,8 +239,8 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-host-unlock"
 
 | 命令 | 作用 |
 | --- | --- |
-| `C/C++ Host Unlock: 显示状态` | 打印宿主名、开关状态、cpptools 状态、两层钩子命中数、监视窗口 |
-| `C/C++ Host Unlock: 重启 C/C++ 语言服务` | 手动 `taskkill` 语言服务器，触发 cpptools 重建并重新经过钩子 |
+| `cpptools companion: 显示状态` | 打印宿主名、开关状态、cpptools 状态、两层钩子命中数、监视窗口 |
+| `cpptools companion: 重启 C/C++ 语言服务` | 手动 `taskkill` 语言服务器，触发 cpptools 重建并重新经过钩子 |
 
 ## 7. 常见问题
 
@@ -248,7 +248,7 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-host-unlock"
 先重载窗口。若仍不行，看日志：一行都没有说明扩展没激活（检查是否被禁用/是否装在了远端）；
 有 `hooks 就绪` 但没有 `module hook`，说明 cpptools 当时还没激活 —— 打开一个 `.cpp` 再看。
 若打开 `.cpp` 时已超过 `watchSeconds` 监视窗口，晚到兜底不会自动触发，执行一次
-`C/C++ Host Unlock: 重启 C/C++ 语言服务` 即可。
+`cpptools companion: 重启 C/C++ 语言服务` 即可。
 
 **弹了「需要重载一次窗口」？**
 说明 cpptools 抢在扩展前面加载并且已经进了 failsafe 状态。点「重载窗口」一次即可，之后不会反复出现。
@@ -266,7 +266,7 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-host-unlock"
 
 **它会不会修改我的文件 / 联网？**
 不。内存里替换字符串 + 改写进程流；不写任何文件（除了自己的日志），不发任何网络请求。
-日志在 `%TEMP%\cpptools-hostunlock.log`，超过 1 MB 时自动轮转为 `.log.old`。
+日志在 `%TEMP%\cpptools-companion.log`，超过 1 MB 时自动轮转为 `.log.old`。
 
 ## 8. 自己构建与测试
 
@@ -286,7 +286,7 @@ cpptools-companion/
 │  ├─ dump-settings.py            # 可选：按新版 settings 结构重新生成 settings.json
 │  └─ settings.json               # 已签入，测试直接使用
 ├─ ANALYSIS.md                    # 可行性分析 + 证据表
-└─ cpptools-host-unlock-1.0.0.vsix
+└─ cpptools-companion-1.0.0.vsix
 ```
 
 ```powershell

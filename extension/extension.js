@@ -9,7 +9,7 @@ const CPPTOOLS_ID = 'ms-vscode.cpptools';
 const MAX_LOG_BYTES = 1024 * 1024;   // 日志超过 1 MB 时轮转为 .old
 
 let channel;
-const logFile = path.join(os.tmpdir(), 'cpptools-hostunlock.log');
+const logFile = path.join(os.tmpdir(), 'cpptools-companion.log');
 
 function log(message) {
     const line = `[${new Date().toISOString()}] ${message}`;
@@ -147,7 +147,7 @@ function watchForLateActivation(moduleState, spawnState) {
 }
 
 function activate(context) {
-    channel = vscode.window.createOutputChannel('C/C++ 宿主解锁');
+    channel = vscode.window.createOutputChannel('cpptools companion');
     context.subscriptions.push(channel);
 
     log(`activate v${context.extension.packageJSON.version} | appName=${JSON.stringify(vscode.env.appName)}`);
@@ -188,7 +188,7 @@ function activate(context) {
         log(text);
         channel.show(true);
         void vscode.window.showInformationMessage(
-            `C/C++ Host Unlock：${isEnabled(configOf()) ? '已启用' : '已禁用'}，` +
+            `cpptools companion：${isEnabled(configOf()) ? '已启用' : '已禁用'}，` +
             `module=${moduleState ? moduleState.hits : 0}, spawn=${spawnState ? spawnState.hits : 0}`
         );
         return text;
