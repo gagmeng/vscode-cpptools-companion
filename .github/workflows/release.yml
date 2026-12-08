@@ -99,24 +99,39 @@ jobs:
           $tag = '${{ steps.meta.outputs.tag }}'
           $vsix = '${{ steps.meta.outputs.vsix }}'
 
-          gh release view $tag 2>$null
+          # 逐行拼接正文。不用 here-string：它的结束符必须顶格，
+          # 在 YAML 缩进的 run 块里无法满足。单引号字符串里的反引号保持字面量。
+          $lines = @(
+            '让官方 ms-vscode.cpptools 在 Cursor / Windsurf / VSCodium / Trae 等非微软宿主里正常启动语言服务，不修改 cpptools 的任何安装文件。'
+            ''
+            '## 安装'
+            ''
+            ('在 Cursor / VS Code 的扩展面板右上角 ... → Install from VSIX…，选择下方附件 `' + $vsix + '`。')
+            ''
+            '## 说明'
+            ''
+            '- 需要已安装官方 `ms-vscode.cpptools`，原版即可，不需要打补丁的 VSIX。'
+            '- 工作区需处于可信模式。'
+            '- 安装后重载一次窗口。'
+          )
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          # 用 .NET 直接写无 BOM 的 UTF-8，兼容 Windows PowerShell 5.1 与 pwsh 7。
+          [IO.File]::WriteAllLines($notesFile, [string[]]$lines, [Text.UTF8Encoding]::new($false))
+
+          # 正文末尾附上变更链接，替代 --generate-notes（gh 不允许两者同时使用）。
+          $repo = $env:GITHUB_REPOSITORY
+          [IO.File]::AppendAllText(
+            $notesFile,
+            "`n**Full Changelog**: https://github.com/$repo/commits/$tag`n",
+            [Text.UTF8Encoding]::new($false))
+
+          # *> $null：stdout/stderr 都吞掉，只看退出码判断 Release 是否已存在。
+          gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            Write-Host "release $tag 已存在，改为上传/覆盖附件"
+            Write-Host "release $tag 已存在，更新说明并覆盖附件"
             gh release upload $tag $vsix --clobber
+            gh release edit $tag --notes-file $notesFile
           }
           else {
-            gh release create $tag $vsix `
-              --title "cpptools companion $tag" `
-              --generate-notes `
-              --notes "让官方 ms-vscode.cpptools 在 Cursor / Windsurf / VSCodium / Trae 等非微软宿主里正常启动语言服务，不修改 cpptools 的任何安装文件。
-
-          ## 安装
-
-          在 Cursor / VS Code 的扩展面板右上角 ... → Install from VSIX…，选择下方附件 \`$vsix\`。
-
-          ## 说明
-
-          - 需要已安装官方 \`ms-vscode.cpptools\`，原版即可，不需要打补丁的 VSIX。
-          - 工作区需处于可信模式。
-          - 安装后重载一次窗口。"
+            gh release create $tag $vsix --title "cpptools companion $tag" --notes-file $notesFile
           }
