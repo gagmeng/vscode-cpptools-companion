@@ -21,7 +21,18 @@ $manifestPath = Join-Path $root 'extension.vsixmanifest'
 $contentTypesPath = Join-Path $root '[Content_Types].xml'
 $licensePath = Join-Path $root 'LICENSE'
 $packagePath = Join-Path $extensionRoot 'package.json'
-foreach ($required in @($manifestPath, $contentTypesPath, $licensePath, $packagePath, (Join-Path $extensionRoot 'extension.js'))) {
+$requiredFiles = @(
+    $manifestPath
+    $contentTypesPath
+    $licensePath
+    $packagePath
+    (Join-Path $extensionRoot 'extension.js')
+    (Join-Path $extensionRoot 'lib/hostpatch.js')
+    (Join-Path $extensionRoot 'lib/paths.js')
+    (Join-Path $extensionRoot 'icon.png')
+    (Join-Path $extensionRoot 'README.md')
+)
+foreach ($required in $requiredFiles) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "缺少 $required" }
 }
 

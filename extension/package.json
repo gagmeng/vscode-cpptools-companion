@@ -3,7 +3,7 @@
   "displayName": "cpptools companion",
   "description": "让 ms-vscode.cpptools 在非微软宿主（Cursor、Windsurf、VSCodium、Trae 等）里正常启动语言服务，不修改 cpptools 的任何安装文件。",
   "icon": "icon.png",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -24,7 +24,10 @@
   "main": "./extension.js",
   "activationEvents": [
     "*",
-    "onStartupFinished"
+    "onStartupFinished",
+    "onLanguage:c",
+    "onLanguage:cpp",
+    "onLanguage:cuda-cpp"
   ],
   "contributes": {
     "commands": [
@@ -48,14 +51,14 @@
         "cpptoolsCompanion.autoRestart": {
           "type": "boolean",
           "default": true,
-          "description": "当 ms-vscode.cpptools 已激活且尚未观察到初始化时，尝试重启当前扩展宿主跟踪的语言服务。无法重启时提示重载当前窗口。"
+          "description": "打开启用了 IntelliSense 的 C/C++ 文件后，如果已激活的 C/C++ 扩展在监视期间未完成语言服务握手，则尝试恢复当前窗口的语言服务。"
         },
         "cpptoolsCompanion.watchSeconds": {
           "type": "number",
           "default": 90,
           "minimum": 10,
           "maximum": 600,
-          "description": "激活后监视 cpptools 启动多久（秒），用于在它先加载时补救。超过这个窗口才打开 C/C++ 文件则不再自动处理，可手动执行「重启 C/C++ 语言服务」命令。"
+          "description": "本扩展激活后自动监视语言服务启动的时长（秒）。监视结束后可手动执行「重启 C/C++ 语言服务」。"
         }
       }
     }

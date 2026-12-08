@@ -1,12 +1,11 @@
 # cpptools companion
 
-> 让官方 **ms-vscode.cpptools** 在 Cursor / Windsurf / VSCodium / Trae / Grok Build 这类非微软宿主里
-> 正常启动 C/C++ 语言服务 —— **不修改 cpptools 的任何安装文件**。
+> `ms-vscode.cpptools` 的运行时兼容扩展，面向 Cursor 等 VS Code 衍生宿主。
 
 - 扩展 ID：`local.cpptools-companion`
-- 版本：`1.0.0`
-- 体积：单文件 VSIX 约 52 KB，零依赖、无网络请求、无遥测
-- 已实测宿主：Cursor 3.33.23（产品名 Grok Build，`vscode.env.appName = "Cursor"`），Windows x64
+- 版本：`1.0.1`
+- 分发格式：单文件 VSIX，无运行时依赖、网络请求或遥测
+- 历史实机记录：Windows x64 本地工作区，Cursor 3.33.23（窗口名称为 Grok Build）与 `ms-vscode.cpptools` 1.36.0。见 [端到端日志](#35-历史端到端日志)
 
 ---
 
@@ -82,18 +81,7 @@
 
 ### 3.1 第一层：模块加载钩子（主用）
 
-```js
-Module._extensions['.js'] = function (module, filename) {
-    if (/cpptools/i.test(filename) && /[\\/]main\.js$/i.test(filename)) {
-        const source = fs.readFileSync(filename, 'utf8');
-        const patched = transformBundleSource(source);   // 只改 clientInfo.name 那一处
-        if (patched !== source) {
-            return module._compile(patched, filename);   // 用改过的源码编译，磁盘文件不动
-        }
-    }
-    return original(module, filename);
-};
-```
+模块钩子依据已安装的 `ms-vscode.cpptools` 清单定位 JavaScript 入口，并在加载时检查源码。
 
 `transformBundleSource` 的目标是打包产物里这一段：
 
@@ -104,8 +92,7 @@ clientInfo: {
 }
 ```
 
-正则 `(clientInfo\s*:\s*\{\s*\r?\n\s*name\s*:\s*)([^,\r\n]+)(\s*,\s*\r?\n\s*version\s*:)`
-把中间那个表达式换成字符串字面量 `"Visual Studio Code"`，其余字节原样保留。
+匹配到预期结构时，钩子把 `name` 的值改为 `"Visual Studio Code"`，再从内存编译模块。
 
 > 关键点：`module._compile(patched, filename)` 只是**用另一份字符串**编译，
 > `require.cache`、相对 `require`、`__dirname` 全部照常，磁盘上的文件哈希不变。
@@ -127,39 +114,51 @@ clientInfo: {
 1. 缓冲到凑齐 `\r\n\r\n` + `Content-Length` 指定的字节数；
 2. `JSON.parse` 帧体，若 `method === "initialize"` 就把 `params.clientInfo.name` 换成
    `"Visual Studio Code"`，再 `JSON.stringify` 回去；
-3. 重算 `Content-Length`，写回真 stdin；**之后所有帧原样透传**（initialize 永远是客户端发的第一帧）。
+3. 重算 `Content-Length`，写回服务器 stdin。后续帧原样透传。
 
-输入转发遵循服务器 stdin 的背压信号。子进程退出后，客户端仍可读取 stdout 中尚未送达的数据。
+输入转发遵循服务器 stdin 的背压信号。扩展观察 `cpptools/initialize` 的响应，用于确认服务器初始化是否成功。
 
 ### 3.3 为什么是两层，而不是一层
 
 | | 模块层 | spawn 层 |
 | --- | --- | --- |
-| 拦截点 | cpptools 的 JS 被 `require` 时 | 语言服务器进程被创建时 |
-| 依赖 | 产物里 `clientInfo` 的结构 | 只依赖 LSP 分帧格式（协议级，稳定） |
-| 怕什么 | 激活顺序晚、打包结构大改 | 钩子装得比 spawn 晚 |
-| 覆盖 | 首次加载 | **服务器重启、崩溃重建、晚到激活** |
+| 拦截点 | cpptools 的入口模块加载时 | 语言服务器进程创建时 |
+| 依赖 | 入口模块中 `clientInfo` 的结构 | 服务器使用已识别的 `spawn` 路径和 stdio 帧协议 |
+| 覆盖 | 首次加载 | 正常启动和重启后创建的新进程 |
 
 两层都命中也不会出问题：第二次改写的值和已经改好的值相同，幂等。
 
-### 3.4 激活顺序（唯一的真实约束）
+### 3.4 激活顺序与自动恢复
 
 | 触发点 | 谁先 | 说明 |
 | --- | --- | --- |
-| `activationEvents: ["*"]` | 本扩展 | 最早期激活，实测比 cpptools 早 **87 秒** |
-| `onLanguage:cpp` | cpptools | 打开 `.cpp` 文件才触发 |
+| `*`、`onStartupFinished` | 本扩展 | 在扩展宿主启动时安装钩子 |
+| `onLanguage:c` / `cpp` / `cuda-cpp` | 两者同时 | 声明了与 cpptools 相同的语言事件，同一起跑线 |
 
-扩展声明 `*` 和 `onStartupFinished`，并在激活时安装钩子。spawn 钩子也能处理模块已加载后新建的服务器进程。
+恢复窗口时，已打开的 `.cpp` 会先触发 `onLanguage:cpp`，此时两者同时被唤醒。
+本扩展只有几 KB，加载远快于 6 MB 的 cpptools，因此通常能先装好钩子
+（实测日志：本扩展激活时 cpptools 尚未激活）。若某些宿主派发顺序不同、
+本扩展仍然晚到，日志里会看到 `安装钩子时 cpptools: … 已激活（本扩展到得较晚）`。
 
-重启仅针对当前扩展宿主已跟踪的 cpptools 子进程，由 cpptools 自身重新创建客户端和服务器。
-若本扩展加载前服务器就已启动，或重启未能生效，扩展会提示重载当前窗口，由用户确认。
+在监视窗口内，自动恢复要求 cpptools 已激活，且有打开的 C/C++ 文档启用了 IntelliSense。
+如果当前扩展宿主尚未跟踪到服务器，会预留 8 秒供正常启动。已跟踪的服务器可以使用剩余监视时间完成初始化。
+监视结束后，启用的钩子仍会处理新加载的模块和新启动的服务器。
 
-`extensionKind: ["workspace"]` 是必须的：cpptools 是 workspace 扩展，Remote-SSH / WSL / Dev Container
-场景下它跑在**远端扩展宿主**里，本扩展必须跟过去才能共享同一个 `Module` 和 `child_process`。
+重启优先作用于当前扩展宿主已跟踪的 cpptools 子进程，由 cpptools 自身重新创建客户端和服务器。
+若一个都追踪不到，会退回按映像名结束 `cpptools*.exe`（旧版验证过的路径），
+让 cpptools 判定崩溃后重建客户端。发出重启信号后最多等待 15 秒，
+直到新进程成功响应 `cpptools/initialize`；等待超时才会提示重载当前窗口。
 
-### 3.5 真实宿主端到端日志
+> 注意：按映像名结束进程会作用于本机所有同名进程，包括其它编辑器窗口正在使用的
+> `cpptools.exe`。这是为了覆盖「本扩展晚于 cpptools 激活、服务器早已被拒绝退出」
+> 这类没有活进程可操作的场景。
 
-条件：Cursor 3.33.23，`ms-vscode.cpptools@1.36.0` 的 `dist/src/main.js` 是**官方原文**
+本扩展声明 `extensionKind: ["workspace"]`。两个扩展需要运行在同一个 Node.js 扩展宿主中。
+
+### 3.5 历史端到端日志
+
+以下日志来自改名为 `cpptools-companion` 后的 Windows 本地实机复测。
+当时使用 Cursor 3.33.23，`ms-vscode.cpptools@1.36.0` 的 `dist/src/main.js` 是**官方原文**
 （`name: vscode_1.env.appName,` 计 1 处，`name: "Visual Studio Code",` 计 0 处），
 只装 `local.cpptools-companion@1.0.0`，打开一个含 `.cpp` 的文件夹工作区。
 
@@ -175,24 +174,21 @@ clientInfo: {
 
 事后复查磁盘：`name: vscode_1.env.appName,` 仍为 1 处，`name: "Visual Studio Code",` 为 0 处 —— 文件从未被改动。
 
-> 日志里 `监视结束` 早于 `module hook` 是正常现象：扩展随工作区打开而激活，cpptools 要等
-> `.cpp` 真正在编辑器里打开才激活，中间可能超过默认 90 秒的监视窗口。模块层钩子是常驻的
-> `Module._extensions` 改写，不依赖监视逻辑，cpptools 后到同样会命中。想让晚到场景也自动
-> 补救，调大 `cpptoolsCompanion.watchSeconds` 即可。
+> 这次复测打开 `.cpp` 文件时，默认 90 秒的监视窗口已经结束。模块钩子仍在工作，因此处理了随后加载的 cpptools 模块。
 
 ## 4. 安装与使用
 
 ### 4.1 安装
 
 在 Cursor 里：`Ctrl+Shift+X` → 扩展面板右上角 `...` → **Install from VSIX…** → 选
-`cpptools-companion-1.0.0.vsix`。
+`cpptools-companion-1.0.1.vsix`。
 
 命令行安装：
 
 ```powershell
 # Cursor（Windows 默认路径）
 $cli = "$env:LOCALAPPDATA\Programs\cursor\resources\app\bin\cursor.cmd"
-cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.0.vsix`" --force"
+cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.1.vsix`" --force"
 
 # VS Code / VSCodium 同理，把 $cli 换成各自的 bin\code.cmd
 ```
@@ -217,24 +213,25 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 
 ## 5. 验证是否生效
 
-1. **看进程**：打开一个 `.cpp` 后，任务管理器里应能看到 `cpptools.exe` 常驻（以前是闪退）。
-2. **看状态命令**：`Ctrl+Shift+P` → `cpptools companion: 显示状态`，输出窗口会打印
-   两层钩子的处理计数。检查 C/C++ 补全或跳转是否可用，可进一步确认语言服务已就绪。
-3. **看日志**：`%TEMP%\cpptools-companion.log`（Linux/macOS：`$TMPDIR/cpptools-companion.log`）会记录
-   `module hook: 已改写并加载` 或 `spawn hook: 已识别 initialize 请求`。
+1. 打开启用了 IntelliSense 的 `.cpp` 文件，尝试 C/C++ 补全或跳转定义，确认当前文档的语言功能。
+2. 在命令面板运行 `cpptools companion: 显示状态`。输出窗口会显示两个钩子的计数，以及当前宿主跟踪的存活服务器和初始化成功的服务器数量。
+3. 在 Windows 的 `%TEMP%\cpptools-companion.log` 查看诊断日志。其他系统使用扩展宿主的临时目录。初始化成功表示存活服务器已成功响应 `cpptools/initialize`。
 
 ## 6. 设置项与命令
 
 | 设置 | 默认 | 说明 |
 | --- | --- | --- |
 | `cpptoolsCompanion.enabled` | `true` | 关闭后停止后续改写，已加载的内存改写在重载窗口时清除。重新打开后钩子恢复工作 |
-| `cpptoolsCompanion.autoRestart` | `true` | cpptools 先激活时，是否尝试重启当前宿主已跟踪的服务器。无法重启时会提示重载当前窗口 |
-| `cpptoolsCompanion.watchSeconds` | `90` | 激活后监视 cpptools 启动多久（10–600 秒）。超过窗口才打开 `.cpp`，可手动执行「重启语言服务」命令 |
+| `cpptoolsCompanion.autoRestart` | `true` | 监视窗口内尝试恢复尚未成功初始化的语言服务。关闭后仍可手动重启 |
+| `cpptoolsCompanion.watchSeconds` | `90` | 自动恢复的监视时长（10–600 秒）。启用的钩子在监视结束后继续工作 |
 
 | 命令 | 作用 |
 | --- | --- |
-| `cpptools companion: 显示状态` | 打印宿主名、开关状态、cpptools 状态、两层钩子命中数、监视窗口 |
-| `cpptools companion: 重启 C/C++ 语言服务` | 重启当前宿主已跟踪的服务器。若无可重启的服务器或重启未生效，会提示重载当前窗口 |
+| `cpptools companion: 显示状态` | 显示宿主、配置、cpptools 状态、钩子计数、存活服务器和初始化成功的服务器数量 |
+| `cpptools companion: 重启 C/C++ 语言服务` | 重启当前宿主已跟踪的服务器并等待初始化结果。无法重启或等待超时时提示重载 |
+
+手动重启要求至少一个工作区文件夹或已打开的独立 C/C++ 文档启用了 IntelliSense。
+未打开文件夹时，也可以使用全局 IntelliSense 设置。
 
 > **从旧版升级的用户注意**：配置项前缀已由 `cpptoolsHostUnlock.*` 改为 `cpptoolsCompanion.*`。
 > 旧版写在 `settings.json` 里的 `"cpptoolsHostUnlock.enabled"` 等键**不会被读取**，
@@ -243,13 +240,12 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 ## 7. 常见问题
 
 **装完没反应？**
-先重载窗口。若仍不行，看日志：一行都没有说明扩展没激活（检查是否被禁用/是否装在了远端）；
-有 `hooks 就绪` 但没有 `module hook`，说明 cpptools 当时还没激活 —— 打开一个 `.cpp` 再看。
-若打开 `.cpp` 时已超过 `watchSeconds` 监视窗口，可执行 `cpptools companion: 重启 C/C++ 语言服务`，
-并按提示重载当前窗口。
+打开启用了 IntelliSense 的 C/C++ 文档，运行 `cpptools companion: 显示状态`，查看 cpptools 是否已激活及服务器是否已初始化。
+自动恢复的监视窗口结束后，仍可手动运行 `cpptools companion: 重启 C/C++ 语言服务`。
 
 **收到「重载窗口」提示？**
-当前扩展宿主可能没有跟踪到可重启的服务器，或是在尝试重启后尚未观察到新进程的初始化请求。点击「重载窗口」会重新启动当前窗口的扩展宿主。
+当前扩展宿主没有可重启的服务器，或重启后 15 秒内未收到新进程成功初始化的响应。
+点击「重载窗口」会重新启动当前窗口的扩展宿主。
 
 **升级 cpptools 之后要做什么？**
 通常什么都不用做：模块层按结构匹配，spawn 层只认协议帧。真失效了看日志定位 —— 这比补丁 VSIX
@@ -259,8 +255,8 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 不会。补丁版已经把源码改成白名单值，模块层此时不会命中；spawn 层改写的也是同一个值。幂等。
 
 **Remote-SSH / WSL / Dev Container 里能用吗？**
-能。扩展声明了 `extensionKind: ["workspace"]`，会装到远端扩展宿主里和 cpptools 同侧运行。
-注意要在**远端**完成安装（扩展面板里对应条目的 "Install in SSH: xxx"）。
+远端场景要求本扩展和 `ms-vscode.cpptools` 都安装并运行在同一个远端 Node.js 扩展宿主中。
+仓库内的端到端记录目前覆盖 Windows x64 上的 Cursor 本地工作区。Remote-SSH、WSL 和 Dev Container 的兼容性仍待验证。
 
 **它会不会修改我的文件 / 联网？**
 不。内存里替换字符串 + 改写进程流；不写任何文件（除了自己的日志），不发任何网络请求。
@@ -273,7 +269,7 @@ vscode-cpptools-companion/
 ├─ build-vsix.ps1                 # 打包：zip 条目用 / 分隔，PowerShell 5.1 可用
 ├─ make-icon.py                   # 由 LanguageCCPP_color_128x.png 生成 icon.png
 ├─ extension/                     # VSIX 里的 extension/ 目录
-│  ├─ package.json                # "icon", activationEvents ["*"], extensionKind ["workspace"]
+│  ├─ package.json                # 扩展入口、激活事件、设置、命令和图标
 │  ├─ extension.js                # 激活、顺序监视、配置热更新、命令注册
 │  ├─ lib/hostpatch.js            # 两层钩子 + LSP 帧改写 + 运行时开关
 │  ├─ icon.png
@@ -281,12 +277,16 @@ vscode-cpptools-companion/
 ├─ test/
 │  ├─ lsp-hook-test.js            # 拿真 cpptools.exe 做 A/B 协议测试
 │  ├─ module-hook-test.js         # 模块层测试（自动找本机 cpptools，找不到则降级）
+│  ├─ extension-lifecycle-test.js # 扩展生命周期测试
+│  ├─ server-initialization-test.js # 服务器初始化响应测试
 │  └─ settings.json               # 已签入，测试直接使用
 ├─ .github/workflows/release.yml  # push tag 时自动打包并发布 Release
 ├─ ANALYSIS.md                    # 可行性分析 + 证据表
 ├─ LanguageCCPP_color_128x.png    # 图标源素材
-└─ cpptools-companion-1.0.0.vsix
+└─ cpptools-companion-1.0.1.vsix
 ```
+
+运行测试需要支持 `node --test` 的 Node.js。使用真实服务器的 A/B 用例适用于 Windows 上的 `ms-vscode.cpptools` 1.36.0。
 
 ```powershell
 # 打包（省略 -OutVsix 时按 package.json 的版本自动命名）
@@ -296,7 +296,11 @@ vscode-cpptools-companion/
 # 也可用 OFFICIAL_MAIN_JS 指定 main.js 路径；找不到时降级到假 bundle 用例。
 node .\test\module-hook-test.js       # RESULT: PASS
 
-# A/B 协议测试（对照组应被拒绝，钩子组应放行）
+# 自动恢复、重启和服务器初始化响应的测试
+node --test test/extension-lifecycle-test.js test/server-initialization-test.js
+
+# A/B 用例默认使用 Cursor 扩展目录里的 1.36.0。
+# 如果安装在别处，用 CPPTOOLS_EXE 指定同一版本可执行文件的绝对路径。
 $env:USE_HOOK = '0'; node .\test\lsp-hook-test.js     # licenseBlocked: true
 $env:USE_HOOK = '1'; node .\test\lsp-hook-test.js     # licenseBlocked: false
 ```
@@ -307,7 +311,7 @@ $env:USE_HOOK = '1'; node .\test\lsp-hook-test.js     # licenseBlocked: false
 
 `.github/workflows/release.yml` 在推送 `v*` 形式的 tag 时自动执行：
 校验 tag、`extension/package.json`、`extension.vsixmanifest` 三处版本一致 →
-用 `build-vsix.ps1` 打包 → 校验包内条目 → 跑模块层测试 → 创建 GitHub Release 并附上 VSIX。
+用 `build-vsix.ps1` 打包 → 校验包内条目 → 运行模块、生命周期和初始化响应测试 → 创建 GitHub Release 并附上 VSIX。
 
 ```powershell
 # 发布新版本：先改两处版本号，再打 tag 推送

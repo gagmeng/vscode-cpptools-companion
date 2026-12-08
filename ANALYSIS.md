@@ -1,13 +1,10 @@
-# 能不能用「新写一个 VSIX」代替「打补丁 cpptools」？—— 能，已实现并实测
+# cpptools companion 实现与历史验证
 
-结论先说：**可以。早期 `cpptools-host-unlock` 版本已在 Cursor 3.33.23 上实机验证通过**，
-本文记录的就是那次验证的结论与证据。
-思路不是去改 `ms-vscode.cpptools` 的任何文件，而是在**运行时**把客户端发出去的那一帧 LSP 数据里的
-`clientInfo.name` 改成微软白名单里的名字。判定完全发生在数据上，改数据就行，不必改代码文件。
+仓库包含 Windows x64 本地工作区上的两次实机记录。第 2.3 节记录早期 `cpptools-host-unlock`，
+第 2.4 节记录改名后的 `local.cpptools-companion@1.0.0`。两次记录均使用 Cursor 3.33.23 和
+`ms-vscode.cpptools` 1.36.0。
 
-产物：`cpptools-companion-1.0.0.vsix`（约 52 KB）。下文证据均来自早期 `cpptools-host-unlock`
-版本的实机运行；改名后的 `cpptools-companion` 包尚未实机安装，其行为与前者相同（仅改了名称、
-图标与命令文案）。
+运行时兼容性处理发生在扩展宿主中。第 2 节保留了当时的协议测试、模块测试及实机日志。
 
 ---
 
@@ -47,16 +44,15 @@ cpptools.exe  initialize handler
 | 无 hook（对照） | ✅ 弹出（`cpptools/showMessageWindow`） | `true` | `CppToolsInitialize`, `InitFailed` |
 | 有 hook | ❌ 不弹 | `false` | 只有 `CppToolsInitialize` |
 
-命令：`node test/lsp-hook-test.js` / `USE_HOOK=0 node test/lsp-hook-test.js`
+测试入口为 `test/lsp-hook-test.js`，运行方式见 [README 的构建与测试](README.md#8-自己构建与测试)。
 
 ### 2.2 模块层测试
 
-`node test/module-hook-test.js`：把官方的 `main.js` 通过钩子编译后，导出的
-`clientInfo.name` 变成 `"Visual Studio Code"`，而磁盘上的文件保持 `name: vscode_1.env.appName,` 原样。
+`test/module-hook-test.js` 分别检查官方文件的内存转换，以及模拟模块的加载结果和磁盘文件。
 脚本会自动在 `~/.cursor`、`~/.vscode` 等目录定位本机 cpptools，也可以用 `OFFICIAL_MAIN_JS`
 指定路径；都没找到时降级到内置的假 bundle 用例，不会中断。
 
-最近一次运行结果：
+历史运行结果：
 
 ```
 [1] transformBundleSource
@@ -95,10 +91,10 @@ RESULT: PASS
 
 ### 2.4 改名后的 `cpptools-companion` 包实机复测
 
-上述 2.3 是早期 `cpptools-host-unlock` 版本的记录。改名、换图标、改配置前缀之后，
-在 `local.cpptools-companion@1.0.0` 上重新跑了一遍，确认改名没有破坏任何链路。
+上述 2.3 是早期 `cpptools-host-unlock` 版本的记录。本节保留改名、换图标和修改配置前缀后，
+对 `local.cpptools-companion@1.0.0` 进行的本地启动复测。
 
-环境：Cursor 3.33.23，`ms-vscode.cpptools@1.36.0`（`dist/src/main.js` 为官方原文，
+复测环境为 Windows x64 上的 Cursor 3.33.23 和 `ms-vscode.cpptools@1.36.0`（`dist/src/main.js` 为官方原文，
 `name: vscode_1.env.appName,` 计 1 处、`name: "Visual Studio Code",` 计 0 处），
 仅安装 `local.cpptools-companion@1.0.0`，打开一个含 `.cpp` 的本地文件夹工作区。
 
@@ -126,34 +122,62 @@ Cursor 扩展宿主日志（`exthost.log`）记录的激活结果：
 事后复查磁盘文件：`name: vscode_1.env.appName,` 仍为 1 处，`name: "Visual Studio Code",`
 为 0 处 —— 与 2.3 一致，文件未被改动。
 
-复测中值得记下的一个顺序现象：日志里 `09:46:07 监视结束：module=0, spawn=0` 出现在
-`09:48:45 module hook` **之前**。原因是扩展在打开工作区时激活（`activationEvents: "*"`），
-而 cpptools 要等 `.cpp` 文件真正在编辑器里打开才激活，中间隔了约 4 分钟，超过了默认
-90 秒的监视窗口。这不影响结果——模块层钩子是装在 `Module._extensions` 上的常驻改写，
-不依赖监视逻辑，cpptools 后到也会走到它；监视窗口只负责「主动补救」这一条路径。
-如果希望晚到场景也自动处理，把 `cpptoolsCompanion.watchSeconds` 调大即可。
+复测中，`09:46:07 监视结束：module=0, spawn=0` 早于 `09:48:45 module hook`。
+首次打开 `.cpp` 文件时，默认 90 秒的监视窗口已经结束。模块钩子继续处理随后加载的 cpptools 模块。
 
-## 3. 唯一的真实约束：激活顺序
+### 2.5 激活顺序问题的定位与修复（另一台机器）
 
-模块层要求「本扩展先于 cpptools 被 require」。实测 `activationEvents: ["*"]` 比
-`onLanguage:cpp` 早 **87 秒**，正常稳赢。仍然做了三重兜底：
+在一台 Cursor 版本相同的机器上，曾稳定复现「重载窗口后仍提示无法重启，彻底退出再打开才正常」。
+日志显示每次都是本扩展晚于 cpptools：
 
-1. `*` + `onStartupFinished` 双事件，最早阶段激活；
-2. 严格**不**声明 `extensionDependencies`（否则 cpptools 抢先激活）；
-3. 模块已加载时，spawn hook 仍可处理新建的服务器进程。重启仅针对当前扩展宿主已跟踪的
-   cpptools 子进程，由 cpptools 自己重建客户端。无法重启或重启未生效时，提示用户重载当前窗口。
+```
+安装钩子时 cpptools: 已安装 1.36.0，已激活（本扩展到得较晚，模块层可能已错过）
+module hook: 0, spawn 总次数: 15（最近的命令全是 claude.exe / svn / git.exe，无 cpptools）
+```
 
-`extensionKind: ["workspace"]` 是必须的：cpptools 跑在 workspace 扩展宿主里，
-Remote-SSH / WSL / Dev Container 场景下本扩展也要跟到远端去，才能共享同一个 `Module` / `child_process`。
+即 cpptools 先被 `onLanguage:cpp` 唤醒，服务器启动后立刻被 license 拒绝并退出，
+之后不会自行重试；本扩展此时才激活，既没有模块可改写，也没有进程可结束。
+
+修复是让两者由同一事件唤醒：本扩展补上 `onLanguage:c` / `cpp` / `cuda-cpp`。
+由于本扩展只有数 KB 而 cpptools 约 6 MB，同一起跑线上通常能先完成激活。修复后同一台机器的日志：
+
+```
+14:41:49.368  安装钩子时 cpptools: 已安装 1.36.0，尚未激活
+14:41:49.369  hooks 就绪 (module=0, spawn=0)
+14:41:50.107  spawn hook: 开始跟踪 ...\ms-vscode.cpptools-1.36.0\bin\cpptools.exe
+14:41:50.116  spawn hook: initialize.clientInfo.name 已改写
+14:41:51.729  当前语言服务器已通过初始化握手，结束监视
+```
+
+另外，当本扩展确实晚到时，重启现在会退回按映像名结束 `cpptools*.exe`
+（旧版验证过的路径），而不是只结束自己追踪到的进程。
+
+## 3. 激活顺序与恢复
+
+本扩展通过 `*`、`onStartupFinished` 和 `onLanguage:c` / `onLanguage:cpp` / `onLanguage:cuda-cpp` 激活。
+后三个事件与 cpptools 完全相同，目的是在「恢复窗口时已有 `.cpp` 打开」这个场景下被同一事件唤醒。
+实测表明此时本扩展先完成激活（日志：`安装钩子时 cpptools: … 尚未激活`），随后才轮到 cpptools。
+
+模块钩子要求本扩展先于 cpptools 入口模块加载。若 cpptools 模块已经加载，进程钩子仍可处理此后启动的服务器。
+若两者都错过（本扩展晚于 cpptools，且服务器已启动并被拒绝退出），日志会记录
+`安装钩子时 cpptools: … 已激活（本扩展到得较晚）`，此时没有可编程的恢复手段，只能重载窗口。
+
+自动恢复监视要求 cpptools 已激活，且打开的 C/C++ 文档启用了 IntelliSense。扩展以存活服务器对
+`cpptools/initialize` 的成功响应确认握手。重启优先作用于当前宿主已跟踪的服务器；
+一个都追踪不到时退回按映像名结束 `cpptools*.exe`，让 cpptools 重建客户端。
+等待超时才会提示重载当前窗口。
+
+本扩展声明 `extensionKind: ["workspace"]`。两个扩展需要运行在同一个 Node.js 扩展宿主中。
+Remote-SSH、WSL 和 Dev Container 的端到端兼容性仍待验证。
 
 ## 4. 和「补丁 VSIX」怎么选
 
 | | 补丁 VSIX（已交付） | 本扩展（companion） |
 | --- | --- | --- |
 | 改磁盘文件 | 改 `dist/src/main.js` 一行 | 不改，文件哈希保持官方 |
-| cpptools 升级 | 要重打一次 | 一般免维护（模块层按结构匹配，spawn 层与版本无关） |
-| 生效确定性 | 100% | 依赖激活顺序（已实测稳赢 + 三重兜底） |
-| 附加复杂度 | 0 | 一个常驻的内存钩子 + 一条日志 |
+| cpptools 升级 | 按版本更新 | 需检查入口模块结构、进程启动和初始化协议是否兼容 |
+| 生效条件 | 安装与目标版本对应的包 | 两个扩展在同一扩展宿主中运行，且钩子赶上模块加载或服务器启动 |
+| 运行时组件 | cpptools 本身 | 模块钩子、进程钩子、启动监视和日志 |
 
 两个可以同时装：补丁已在时模块层不命中（源码已经是目标值），spawn 层改写同样的值，幂等无副作用。
 
@@ -171,7 +195,7 @@ cmd /c "`"$cli`" --install-extension `"<官方 cpptools 的 vsix 路径>`" --for
 
 ```
 vscode-cpptools-companion/
-├─ cpptools-companion-1.0.0.vsix       打包产物
+├─ cpptools-companion-1.0.1.vsix       打包产物
 ├─ build-vsix.ps1                      重新打包（zip 条目用 / 分隔）
 ├─ make-icon.py                        由 LanguageCCPP_color_128x.png 生成 icon.png
 ├─ LanguageCCPP_color_128x.png         图标源素材
@@ -182,7 +206,7 @@ vscode-cpptools-companion/
 ├─ LICENSE                             MIT
 ├─ .gitignore
 ├─ extension/
-│  ├─ package.json                     activationEvents: *, extensionKind: workspace, icon
+│  ├─ package.json                     activationEvents: *, onLanguage:{c,cpp,cuda-cpp}, extensionKind: workspace
 │  ├─ icon.png                         256x256 扩展图标
 │  ├─ extension.js                     激活、监视、配置热更新、两个命令
 │  ├─ README.md                        与根 README 同源

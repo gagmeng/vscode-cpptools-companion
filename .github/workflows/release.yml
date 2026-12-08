@@ -71,6 +71,7 @@ jobs:
               'extension/extension.js',
               'extension/lib/hostpatch.js',
               'extension/icon.png',
+              'extension/README.md',
               'extension/LICENSE.txt'
             )
             foreach ($name in $required) {
@@ -90,6 +91,9 @@ jobs:
           # 模块层测试：CI 上没有装 cpptools，会自动降级到内置假 bundle 用例。
           node .\test\module-hook-test.js
           if ($LASTEXITCODE -ne 0) { throw '模块层测试失败' }
+          node --test .\test\extension-lifecycle-test.js .\test\server-initialization-test.js `
+            .\test\server-path-match-test.js .\test\kill-by-image-test.js
+          if ($LASTEXITCODE -ne 0) { throw '生命周期、握手、路径匹配或兜底重启测试失败' }
 
       - name: Create release
         shell: pwsh

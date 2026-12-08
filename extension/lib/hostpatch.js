@@ -18,12 +18,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const { errorMonitor } = require('events');
 const { Writable } = require('stream');
 
 const HOST_NAME = 'Visual Studio Code';
 const SERVER_BASENAMES = new Set(['cpptools.exe', 'cpptools']);
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_INITIALIZE_BYTES = 16 * 1024 * 1024;
+const MAX_DIAGNOSTIC_FILES = 5;   // 诊断日志最多记录几个「疑似但未匹配」的路径
 
 /**
  * 运行时总开关。关闭后已安装的钩子立即变成透传（不卸载、不恢复原函数），
@@ -46,7 +48,31 @@ function isCpptoolsServer(command) {
     if (typeof command !== 'string' || command.length === 0) {
         return false;
     }
-    return SERVER_BASENAMES.has(path.basename(command).toLowerCase());
+    return SERVER_BASENAMES.has(path.basename(command.trim()).toLowerCase());
+}
+
+/**
+ * 把路径统一成便于比较的形式：去掉 Windows 的 \\?\ 前缀、斜杠统一、大小写归一。
+ * 仅用于诊断匹配，不用于访问文件。
+ */
+function normalizePathForMatch(value) {
+    if (typeof value !== 'string') {
+        return '';
+    }
+    let normalized = value.trim();
+    if (normalized.startsWith('\\\\?\\')) {
+        normalized = normalized.slice(4);
+        // \\?\UNC\server\share → \\server\share
+        if (/^UNC\\/i.test(normalized)) {
+            normalized = `\\\\${normalized.slice(4)}`;
+        }
+    }
+    return normalized.replace(/\//g, '\\').toLowerCase();
+}
+
+/** 路径是否落在某个已知的 cpptools 安装目录里（诊断用，与具体版本无关）。 */
+function looksLikeCpptoolsPath(value) {
+    return typeof value === 'string' && /[\\/]ms-vscode\.cpptools/i.test(value);
 }
 
 /** 把一段 LSP JSON 里的 initialize.clientInfo.name 改成白名单里的名字。 */
@@ -131,17 +157,146 @@ function installModuleHook(log, matchesFile = (filename) => /cpptools/i.test(fil
 
 /* ------------------------------------------------------------ spawn hook */
 
+/** 观察完整的 LSP 消息，片段按字节拼接，超过大小限制时结束观察。 */
+function readLspMessages(onMessage, stop) {
+    const header = Buffer.allocUnsafe(MAX_HEADER_BYTES + 4);
+    let headerLength = 0;
+    let body;
+    let bodyLength = 0;
+
+    return (chunk) => {
+        if (!Buffer.isBuffer(chunk)) {
+            if (typeof chunk !== 'string') {
+                stop();
+                return;
+            }
+            chunk = Buffer.from(chunk, 'utf8');
+        }
+
+        let offset = 0;
+        while (offset < chunk.length) {
+            if (!body) {
+                const previousLength = headerLength;
+                const available = Math.min(chunk.length - offset, header.length - headerLength);
+                chunk.copy(header, headerLength, offset, offset + available);
+                headerLength += available;
+
+                const headerEnd = header.subarray(0, headerLength).indexOf('\r\n\r\n', Math.max(0, previousLength - 3));
+                if (headerEnd < 0) {
+                    if (headerLength === header.length) {
+                        stop();
+                    }
+                    return;
+                }
+                const match = /^content-length:[ \t]*(\d+)[ \t]*$/im.exec(header.toString('latin1', 0, headerEnd));
+                const length = match ? Number(match[1]) : -1;
+                if (length < 0 || length > MAX_INITIALIZE_BYTES) {
+                    stop();
+                    return;
+                }
+
+                offset += headerEnd + 4 - previousLength;
+                body = Buffer.allocUnsafe(length);
+                bodyLength = 0;
+            }
+
+            const available = Math.min(chunk.length - offset, body.length - bodyLength);
+            chunk.copy(body, bodyLength, offset, offset + available);
+            bodyLength += available;
+            offset += available;
+            if (bodyLength === body.length) {
+                let message;
+                try {
+                    message = JSON.parse(body.toString('utf8'));
+                } catch {
+                    stop();
+                    return;
+                }
+                body = undefined;
+                headerLength = 0;
+                if (onMessage(message)) {
+                    return;
+                }
+            }
+        }
+    };
+}
+
+function observeServerInitialization(child, onReady) {
+    const stdout = child.stdout;
+    const originalEmit = stdout.emit;
+    const hadOwnEmit = Object.prototype.hasOwnProperty.call(stdout, 'emit');
+    let requestId;
+    let readRequest = readLspMessages((message) => {
+        if (message?.jsonrpc === '2.0' && message.method === 'cpptools/initialize' &&
+            (typeof message.id === 'string' || Number.isInteger(message.id))) {
+            requestId = message.id;
+            readRequest = undefined;
+            return true;
+        }
+        return false;
+    }, stop);
+    let readResponse = readLspMessages((message) => {
+        if (requestId === undefined || message?.id !== requestId || 'method' in message) {
+            return false;
+        }
+        stop();
+        const result = message.result;
+        if (message.jsonrpc === '2.0' && !('error' in message) && result && typeof result === 'object' &&
+            !Array.isArray(result) && (result.shouldShutdown === undefined || result.shouldShutdown === false)) {
+            onReady();
+        }
+        return true;
+    }, stop);
+
+    function stop() {
+        readRequest = undefined;
+        readResponse = undefined;
+        if (stdout.emit === emit) {
+            if (hadOwnEmit) {
+                stdout.emit = originalEmit;
+            } else {
+                delete stdout.emit;
+            }
+        }
+        child.removeListener('exit', stop);
+        child.removeListener(errorMonitor, stop);
+    }
+
+    function emit(event, chunk) {
+        try {
+            if (event === 'data') {
+                readResponse?.(chunk);
+            } else if (event === 'end' || event === 'close' || event === 'error') {
+                stop();
+            }
+        } catch {
+            stop();
+        }
+        return originalEmit.apply(this, arguments);
+    }
+
+    // 观察消费者已经在读取的数据，避免添加 data 监听器而提前启动 stdout。
+    stdout.emit = emit;
+    child.once('exit', stop);
+    child.once(errorMonitor, stop);
+
+    return { write: (chunk) => readRequest?.(chunk), stop };
+}
+
 /**
  * 只代理 stdin 的首帧。stdout 仍由 ChildProcess 管理，退出后可以继续读取尾部数据。
  */
-function attachRewrite(child, log, onInitialize) {
+function attachRewrite(child, log, onInitialize, onReady) {
     const realIn = child.stdin;
     if (!realIn || !child.stdout || typeof realIn.write !== 'function') {
+        log?.(`spawn hook: 无法代理 stdin（stdin=${!!realIn}, stdout=${!!child.stdout}），该服务器不会被改写`);
         return false;
     }
 
     let buffered = Buffer.alloc(0);
     let done = false;
+    let initialization;
     const finish = () => {
         done = true;
         const pending = buffered;
@@ -151,6 +306,7 @@ function attachRewrite(child, log, onInitialize) {
 
     const toServer = new Writable({
         write(chunk, _encoding, callback) {
+            initialization?.write(chunk);
             if (done) {
                 realIn.write(chunk, callback);
                 return;
@@ -213,9 +369,18 @@ function attachRewrite(child, log, onInitialize) {
             realIn.destroy();
         }
     });
-    realIn.once('close', () => toServer.destroy());
-    realIn.on('error', (error) => toServer.destroy(error));
+    realIn.once('close', () => {
+        initialization?.stop();
+        toServer.destroy();
+    });
+    realIn.on('error', (error) => {
+        initialization?.stop();
+        toServer.destroy(error);
+    });
     child.stdin = toServer;
+    if (onReady) {
+        initialization = observeServerInitialization(child, onReady);
+    }
     return true;
 }
 
@@ -233,22 +398,62 @@ function installSpawnHook(log, matchesFile = () => true) {
     const state = {
         hits: 0,
         servers: new Set(),
-        initialized: new WeakSet()
+        initialized: new WeakSet(),
+        ready: new Set(),
+        // 诊断：被 spawn 过、名字像 cpptools 服务器、但没通过过滤器的命令。
+        rejected: [],
+        spawned: 0,
+        // 诊断：最近若干条 spawn 命令，用于判断语言服务到底有没有被创建。
+        recent: []
+    };
+
+    const recordRejected = (command, args, reason) => {
+        state.rejected.push({
+            command: String(command),
+            args: Array.isArray(args) ? args.map(String).slice(0, 4) : [],
+            reason
+        });
+        if (state.rejected.length > MAX_DIAGNOSTIC_FILES) {
+            state.rejected.shift();
+        }
     };
 
     cp.spawn = function (command, args, options) {
         const child = original.apply(this, arguments);
         try {
-            if (active && isCpptoolsServer(command) && matchesFile(command)) {
-                if (child.pid) {
-                    state.servers.add(child);
-                    child.once('exit', () => state.servers.delete(child));
+            state.spawned++;
+            state.recent.push(String(command));
+            if (state.recent.length > MAX_DIAGNOSTIC_FILES) {
+                state.recent.shift();
+            }
+            if (active) {
+                const byName = isCpptoolsServer(command);
+                const matched = byName && matchesFile(command);
+                if (!matched && (byName || looksLikeCpptoolsPath(command))) {
+                    recordRejected(command, args, byName ? '路径过滤器未通过' : '不在已知 cpptools 目录');
+                    log?.(`spawn hook: 跳过 ${command}（${byName ? '路径过滤器未通过' : '不在已知 cpptools 目录'}）`);
                 }
-                attachRewrite(child, log, () => {
-                    state.hits++;
-                    state.initialized.add(child);
-                    log?.('spawn hook: 已识别 initialize 请求');
-                });
+                if (matched) {
+                    log?.(`spawn hook: 开始跟踪 ${command}`);
+                    if (child.pid) {
+                        state.servers.add(child);
+                        const forgetServer = () => {
+                            state.servers.delete(child);
+                            state.ready.delete(child);
+                        };
+                        child.once('exit', forgetServer);
+                        child.once('close', forgetServer);
+                    }
+                    attachRewrite(child, log, () => {
+                        state.hits++;
+                        state.initialized.add(child);
+                        log?.('spawn hook: 已识别 initialize 请求');
+                    }, () => {
+                        if (state.servers.has(child)) {
+                            state.ready.add(child);
+                        }
+                    });
+                }
             }
         } catch (e) {
             log && log(`spawn hook 异常: ${e && e.message}`);
@@ -286,6 +491,46 @@ function restartTrackedServers(spawnState, log) {
     return signaled;
 }
 
+/**
+ * 按进程名结束 cpptools 语言服务器，作为"追踪不到任何进程"时的兜底。
+ *
+ * 为什么需要它：若本扩展晚于 cpptools 激活，服务器可能早已启动甚至已退出，
+ * 之后再没有任何 spawn 经过钩子，spawnState.servers 一直是空集合。
+ * 此时交给 cpptools 扩展自己重建客户端是唯一可行的恢复方式：
+ * 杀掉服务器 → cpptools 判定崩溃 → 重新 spawn → 新进程经过钩子被改写。
+ *
+ * 限制在 cpptools 的四个可执行文件上，不触碰其它进程。
+ */
+function killCpptoolsServersByImage(log) {
+    const cp = require('child_process');
+    if (process.platform !== 'win32') {
+        // POSIX 上没有按映像名杀进程的统一做法，cpptools 的几个可执行文件都以
+        // cpptools 开头，用 pkill -f 匹配命令行。失败（没有进程）同样忽略。
+        return new Promise((resolve) => {
+            cp.execFile('pkill', ['-f', 'cpptools'], { windowsHide: true }, (error) => {
+                if (!error) {
+                    log?.('已按进程名结束 cpptools');
+                }
+                resolve(!error);
+            });
+        });
+    }
+    const names = ['cpptools.exe', 'cpptools-srv.exe', 'cpptools-srv2.exe', 'cpptools-wordexp.exe'];
+    // 返回是否至少结束了一个进程：一个都没有说明服务器早已退出，
+    // 单纯再等不会有新的 spawn 发生，需要换一种恢复手段。
+    return names.reduce((chain, name) => chain.then((killed) => new Promise((resolve) => {
+        cp.execFile('taskkill', ['/F', '/IM', name], { windowsHide: true }, (error) => {
+            // 进程不存在时 taskkill 返回非零，这不是失败。
+            if (!error) {
+                log?.(`已按进程名结束 ${name}`);
+                resolve(true);
+                return;
+            }
+            resolve(killed);
+        });
+    })), Promise.resolve(false));
+}
+
 module.exports = {
     HOST_NAME,
     setEnabled,
@@ -296,5 +541,6 @@ module.exports = {
     installModuleHook,
     installSpawnHook,
     attachRewrite,
-    restartTrackedServers
+    restartTrackedServers,
+    killCpptoolsServersByImage
 };
