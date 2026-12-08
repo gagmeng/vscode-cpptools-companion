@@ -48,7 +48,7 @@
         "cpptoolsCompanion.autoRestart": {
           "type": "boolean",
           "default": true,
-          "description": "当 ms-vscode.cpptools 先于本扩展激活时，自动重启一次 C/C++ 语言服务，让补丁立即生效。"
+          "description": "当 ms-vscode.cpptools 已激活且尚未观察到初始化时，尝试重启当前扩展宿主跟踪的语言服务。无法重启时提示重载当前窗口。"
         },
         "cpptoolsCompanion.watchSeconds": {
           "type": "number",

@@ -5,7 +5,7 @@
  *   node lsp-hook-test.js                # 装了 hook，客户端自称 Cursor
  *   USE_HOOK=0 node lsp-hook-test.js     # 不装 hook（对照组，应当被拒绝）
  *
- * 期望：装了 hook → 服务器不再发 license 提示，cpptools/initialize 不返回 shouldShutdown。
+ * 两次握手成功，并且 license 提示与 shouldShutdown 均符合当前模式时，退出码为 0。
  */
 'use strict';
 
@@ -27,10 +27,6 @@ if (!fs.existsSync(EXE)) {
     process.exit(2);
 }
 
-const settings = JSON.parse(fs.readFileSync(path.join(__dirname, 'settings.json'), 'utf8'));
-const storage = path.join(os.tmpdir(), 'cpptools-hooktest-' + Date.now());
-fs.mkdirSync(storage, { recursive: true });
-
 const hookLog = (m) => console.log('  [hook] ' + m);
 
 if (USE_HOOK) {
@@ -40,55 +36,98 @@ if (USE_HOOK) {
     console.log('hook DISABLED (control run)');
 }
 
-const child = cp.spawn(EXE, [], { cwd: BIN, stdio: ['pipe', 'pipe', 'pipe'] });
-child.on('error', (e) => console.error('spawn error', e));
+function createConnection(child) {
+    const notifications = [];
+    const pending = new Map();
+    let buffer = Buffer.alloc(0);
+    let transportError;
 
-const notifications = [];
-const pending = new Map();
-let buffer = Buffer.alloc(0);
-
-child.stdout.on('data', (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    for (;;) {
-        const headerEnd = buffer.indexOf('\r\n\r\n');
-        if (headerEnd < 0) return;
-        const header = buffer.subarray(0, headerEnd).toString('latin1');
-        const m = /content-length:\s*(\d+)/i.exec(header);
-        if (!m) { buffer = buffer.subarray(headerEnd + 4); continue; }
-        const length = parseInt(m[1], 10);
-        if (buffer.length < headerEnd + 4 + length) return;
-        const body = buffer.subarray(headerEnd + 4, headerEnd + 4 + length).toString('utf8');
-        buffer = buffer.subarray(headerEnd + 4 + length);
-        let msg;
-        try { msg = JSON.parse(body); } catch { continue; }
-        if (msg.method) notifications.push(msg);
-        else if (msg.id !== undefined) {
-            const resolver = pending.get(msg.id);
-            if (resolver) { pending.delete(msg.id); resolver(msg); }
+    function fail(error) {
+        transportError ||= error;
+        for (const complete of pending.values()) {
+            complete(transportError);
         }
     }
-});
 
-let stderrText = '';
-child.stderr.on('data', (c) => { stderrText += c.toString(); });
-
-function send(payload) {
-    const data = Buffer.from(JSON.stringify(payload), 'utf8');
-    child.stdin.write(`Content-Length: ${data.length}\r\n\r\n`);
-    child.stdin.write(data);
-}
-
-function request(id, method, params, timeout = TIMEOUT_MS) {
-    return new Promise((resolve) => {
-        const timer = setTimeout(() => { pending.delete(id); resolve({ timeout: true }); }, timeout);
-        pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
-        send({ jsonrpc: '2.0', id, method, params });
+    child.once('error', fail);
+    child.stdin.on('error', fail);
+    child.stdout.on('error', fail);
+    child.once('close', (code, signal) => {
+        fail(new Error(`cpptools 进程已关闭（${signal || `退出码 ${code}`}）`));
     });
+    child.stdout.on('data', (chunk) => {
+        buffer = Buffer.concat([buffer, chunk]);
+        for (;;) {
+            const headerEnd = buffer.indexOf('\r\n\r\n');
+            if (headerEnd < 0) return;
+            const header = buffer.subarray(0, headerEnd).toString('latin1');
+            const match = /content-length:\s*(\d+)/i.exec(header);
+            if (!match) {
+                fail(new Error('cpptools 返回的 LSP 帧缺少 Content-Length'));
+                return;
+            }
+            const end = headerEnd + 4 + Number(match[1]);
+            if (buffer.length < end) return;
+            const body = buffer.subarray(headerEnd + 4, end).toString('utf8');
+            buffer = buffer.subarray(end);
+            let message;
+            try {
+                message = JSON.parse(body);
+            } catch {
+                fail(new Error('cpptools 返回的 LSP 帧包含无效 JSON'));
+                return;
+            }
+            if (message?.method) {
+                notifications.push(message);
+            } else if (message?.id !== undefined && pending.has(message.id)) {
+                pending.get(message.id)(null, message);
+            }
+        }
+    });
+
+    function request(id, method, params) {
+        if (transportError) {
+            return Promise.reject(transportError);
+        }
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                complete(new Error(`${method} 请求超时（${TIMEOUT_MS} ms）`));
+            }, TIMEOUT_MS);
+            function complete(error, message) {
+                clearTimeout(timer);
+                pending.delete(id);
+                if (error) {
+                    reject(error);
+                } else if (message.jsonrpc !== '2.0' || message.error !== undefined
+                    || !message.result || typeof message.result !== 'object' || Array.isArray(message.result)) {
+                    reject(new Error(`${method} 返回无效结果：${JSON.stringify(message)}`));
+                } else {
+                    resolve(message.result);
+                }
+            }
+            pending.set(id, complete);
+            const data = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id, method, params }), 'utf8');
+            try {
+                child.stdin.write(`Content-Length: ${data.length}\r\n\r\n`);
+                child.stdin.write(data);
+            } catch (error) {
+                complete(error);
+            }
+        });
+    }
+
+    return { notifications, request };
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function isLicenseMessage(notification) {
+    const params = JSON.stringify(notification.params || {});
+    return params.includes('may be used only with Microsoft Visual Studio')
+        || (notification.method === 'cpptools/showMessageWindow' && /"stringId":(?:"316"|316)[,}]/.test(params));
+}
 
-(async () => {
+async function runHandshake(child, settings, storage) {
+    const { notifications, request } = createConnection(child);
+
     const init = await request(1, 'initialize', {
         processId: null,
         clientInfo: { name: CLIENT_NAME, version: '1.99.0' },
@@ -100,6 +139,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         trace: 'off',
         workspaceFolders: null
     });
+    if (!init.capabilities || typeof init.capabilities !== 'object' || Array.isArray(init.capabilities)) {
+        throw new Error('initialize 响应缺少 capabilities 对象');
+    }
 
     const cppInit = await request(2, 'cpptools/initialize', {
         packageVersion: '1.36.0',
@@ -116,35 +158,69 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         settings
     });
 
-    await sleep(1200);
+    await new Promise((resolve) => setTimeout(resolve, 1200));
 
-    const licenseMessages = notifications.filter((n) =>
-        n.method === 'cpptools/showMessageWindow'
-        || JSON.stringify(n.params || {}).includes('may be used only with Microsoft Visual Studio'));
+    const licenseBlocked = notifications.some(isLicenseMessage);
+    const shouldShutdown = cppInit.shouldShutdown === true;
+    const serverRunning = child.exitCode === null && child.signalCode === null;
     const telemetry = notifications.filter((n) => n.method === 'telemetry/event');
-    const shouldShutdown = Boolean(cppInit && cppInit.result && cppInit.result.shouldShutdown);
-    const capabilities = Boolean(init && init.result && init.result.capabilities);
-
     const summary = {
         clientInfoName: CLIENT_NAME,
         hook: USE_HOOK,
-        initializeAnswered: capabilities,
-        licenseBlocked: licenseMessages.length > 0,
+        initializeAnswered: true,
+        licenseBlocked,
         shouldShutdown,
+        serverRunning,
         notifications: notifications.map((n) => n.method).slice(0, 12),
         telemetryEvents: telemetry.map((t) => (t.params && t.params.event) || '?').slice(0, 8)
     };
 
     console.log('\n==== RESULT ====');
     console.log(JSON.stringify(summary, null, 2));
-    if (stderrText.trim()) {
-        console.log('stderr:', stderrText.trim().slice(0, 400));
+    if (cppInit.shouldShutdown !== undefined && typeof cppInit.shouldShutdown !== 'boolean') {
+        throw new Error(`cpptools/initialize 返回无效的 shouldShutdown：${JSON.stringify(cppInit.shouldShutdown)}`);
     }
+    if (USE_HOOK ? licenseBlocked || shouldShutdown || !serverRunning : !licenseBlocked || !shouldShutdown) {
+        throw new Error(USE_HOOK
+            ? '有 hook 时，语言服务器应保持运行，且没有许可证提示或退出请求'
+            : '对照组应收到许可证提示与退出请求');
+    }
+    console.log('PASS');
+}
 
-    child.kill();
-    setTimeout(() => process.exit(0), 300);
-})().catch((e) => {
-    console.error(e);
-    try { child.kill(); } catch { /* ignore */ }
-    process.exit(1);
+async function main() {
+    const settings = JSON.parse(fs.readFileSync(path.join(__dirname, 'settings.json'), 'utf8'));
+    const tempRoot = fs.realpathSync(os.tmpdir());
+    const storage = fs.mkdtempSync(path.join(tempRoot, 'cpptools-hooktest-'));
+    if (path.dirname(path.resolve(storage)) !== tempRoot) {
+        throw new Error(`临时目录位置无效：${storage}`);
+    }
+    try {
+        const child = cp.spawn(EXE, [], { cwd: BIN, stdio: ['pipe', 'pipe', 'pipe'] });
+        const closed = new Promise((resolve) => child.once('close', resolve));
+        let stderrText = '';
+        child.stderr.on('data', (chunk) => {
+            if (stderrText.length < 400) {
+                stderrText += chunk.toString().slice(0, 400 - stderrText.length);
+            }
+        });
+        try {
+            await runHandshake(child, settings, storage);
+        } finally {
+            if (child.pid && child.exitCode === null && child.signalCode === null) {
+                child.kill('SIGKILL');
+            }
+            await closed;
+            if (stderrText.trim()) {
+                console.log('stderr:', stderrText.trim());
+            }
+        }
+    } finally {
+        fs.rmSync(storage, { recursive: true, force: true, maxRetries: 3 });
+    }
+}
+
+main().catch((error) => {
+    console.error('FAIL:', error.message);
+    process.exitCode = 1;
 });

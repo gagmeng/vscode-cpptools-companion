@@ -115,21 +115,11 @@ clientInfo: {
 模块层依赖「本扩展先于 cpptools 被加载」。如果顺序输了、或者哪天 cpptools 换了打包方式，
 就用与源码形态无关的一层：
 
-```js
-cp.spawn = function (command, args, options) {
-    const child = originalSpawn.apply(this, arguments);
-    if (isCpptoolsServer(command)) {      // basename === cpptools.exe / cpptools
-        attachRewrite(child);             // 换掉 child.stdin / child.stdout
-    }
-    return child;
-};
-```
-
-`attachRewrite` 在 `ChildProcess` 上挂两个 `PassThrough`，做**帧级**改写：
+`attachRewrite` 对新启动的 cpptools 语言服务器输入做**帧级**处理。
 
 ```
-客户端写入 → PassThrough(toServer) → [解析 Content-Length 分帧] → 改写第一帧 → 真 stdin
-服务器输出 → 真 stdout → PassThrough(fromServer) → 客户端读取（完全透传）
+客户端写入 → [解析 Content-Length 分帧] → 改写初始化帧 → 服务器 stdin
+服务器 stdout → 客户端读取
 ```
 
 改写逻辑只有三个动作：
@@ -139,8 +129,7 @@ cp.spawn = function (command, args, options) {
    `"Visual Studio Code"`，再 `JSON.stringify` 回去；
 3. 重算 `Content-Length`，写回真 stdin；**之后所有帧原样透传**（initialize 永远是客户端发的第一帧）。
 
-同时接管生命周期：`toServer` 的 `finish` → 关真 stdin；真 stdout 的 `end` / 子进程 `exit` → 关 `fromServer`。
-整个过程没有第二个代理进程，也没有孤儿进程。
+输入转发遵循服务器 stdin 的背压信号。子进程退出后，客户端仍可读取 stdout 中尚未送达的数据。
 
 ### 3.3 为什么是两层，而不是一层
 
@@ -160,14 +149,10 @@ cp.spawn = function (command, args, options) {
 | `activationEvents: ["*"]` | 本扩展 | 最早期激活，实测比 cpptools 早 **87 秒** |
 | `onLanguage:cpp` | cpptools | 打开 `.cpp` 文件才触发 |
 
-保证不输的三重兜底：
+扩展声明 `*` 和 `onStartupFinished`，并在激活时安装钩子。spawn 钩子也能处理模块已加载后新建的服务器进程。
 
-1. 只声明 `*` / `onStartupFinished`，**绝不**声明 `extensionDependencies: ["ms-vscode.cpptools"]`
-   —— 那会把 cpptools 反过来激活在先，正好输掉顺序；
-2. 真后到也没关系：`spawn` 钩子与模块加载顺序无关，照样拦得住新建的服务器进程；
-3. 服务器已经在跑且带着错误的名字：`taskkill /IM cpptools.exe`，cpptools 的
-   `errorHandler.closed` 会走 `clients.recreateClients()` 重建客户端并重新 spawn，
-   新进程就会经过 spawn 钩子；仍失败则弹一次「重载窗口」提示。
+重启仅针对当前扩展宿主已跟踪的 cpptools 子进程，由 cpptools 自身重新创建客户端和服务器。
+若本扩展加载前服务器就已启动，或重启未能生效，扩展会提示重载当前窗口，由用户确认。
 
 `extensionKind: ["workspace"]` 是必须的：cpptools 是 workspace 扩展，Remote-SSH / WSL / Dev Container
 场景下它跑在**远端扩展宿主**里，本扩展必须跟过去才能共享同一个 `Module` 和 `child_process`。
@@ -232,28 +217,24 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 
 ## 5. 验证是否生效
 
-三种办法，任选：
-
 1. **看进程**：打开一个 `.cpp` 后，任务管理器里应能看到 `cpptools.exe` 常驻（以前是闪退）。
 2. **看状态命令**：`Ctrl+Shift+P` → `cpptools companion: 显示状态`，输出窗口会打印
-   `module hook 命中: N` / `spawn hook 命中: N`，至少一个不为 0 才算真正接管。
-   只命中 module 层时 `spawn` 为 0 属正常：源码已被内存改写，服务器直接以正确名字启动，
-   兜底层无需介入。
-3. **看日志**：`%TEMP%\cpptools-companion.log`（Linux/macOS：`$TMPDIR/cpptools-companion.log`），
-   正常应出现 `module hook: 已改写 ...` 或 `spawn hook: initialize.clientInfo.name 已改写`。
+   两层钩子的处理计数。检查 C/C++ 补全或跳转是否可用，可进一步确认语言服务已就绪。
+3. **看日志**：`%TEMP%\cpptools-companion.log`（Linux/macOS：`$TMPDIR/cpptools-companion.log`）会记录
+   `module hook: 已改写并加载` 或 `spawn hook: 已识别 initialize 请求`。
 
 ## 6. 设置项与命令
 
 | 设置 | 默认 | 说明 |
 | --- | --- | --- |
-| `cpptoolsCompanion.enabled` | `true` | 总开关。修改后**立即生效，无需重载窗口**：关掉时钩子停止改写（退化为透传），打开时自动恢复 |
-| `cpptoolsCompanion.autoRestart` | `true` | cpptools 先激活时，是否自动重启一次语言服务让钩子生效 |
+| `cpptoolsCompanion.enabled` | `true` | 关闭后停止后续改写，已加载的内存改写在重载窗口时清除。重新打开后钩子恢复工作 |
+| `cpptoolsCompanion.autoRestart` | `true` | cpptools 先激活时，是否尝试重启当前宿主已跟踪的服务器。无法重启时会提示重载当前窗口 |
 | `cpptoolsCompanion.watchSeconds` | `90` | 激活后监视 cpptools 启动多久（10–600 秒）。超过窗口才打开 `.cpp`，可手动执行「重启语言服务」命令 |
 
 | 命令 | 作用 |
 | --- | --- |
 | `cpptools companion: 显示状态` | 打印宿主名、开关状态、cpptools 状态、两层钩子命中数、监视窗口 |
-| `cpptools companion: 重启 C/C++ 语言服务` | 手动 `taskkill` 语言服务器，触发 cpptools 重建并重新经过钩子 |
+| `cpptools companion: 重启 C/C++ 语言服务` | 重启当前宿主已跟踪的服务器。若无可重启的服务器或重启未生效，会提示重载当前窗口 |
 
 > **从旧版升级的用户注意**：配置项前缀已由 `cpptoolsHostUnlock.*` 改为 `cpptoolsCompanion.*`。
 > 旧版写在 `settings.json` 里的 `"cpptoolsHostUnlock.enabled"` 等键**不会被读取**，
@@ -264,11 +245,11 @@ cmd /c "`"$cli`" --uninstall-extension local.cpptools-companion"
 **装完没反应？**
 先重载窗口。若仍不行，看日志：一行都没有说明扩展没激活（检查是否被禁用/是否装在了远端）；
 有 `hooks 就绪` 但没有 `module hook`，说明 cpptools 当时还没激活 —— 打开一个 `.cpp` 再看。
-若打开 `.cpp` 时已超过 `watchSeconds` 监视窗口，晚到兜底不会自动触发，执行一次
-`cpptools companion: 重启 C/C++ 语言服务` 即可。
+若打开 `.cpp` 时已超过 `watchSeconds` 监视窗口，可执行 `cpptools companion: 重启 C/C++ 语言服务`，
+并按提示重载当前窗口。
 
-**弹了「需要重载一次窗口」？**
-说明 cpptools 抢在扩展前面加载并且已经进了 failsafe 状态。点「重载窗口」一次即可，之后不会反复出现。
+**收到「重载窗口」提示？**
+当前扩展宿主可能没有跟踪到可重启的服务器，或是在尝试重启后尚未观察到新进程的初始化请求。点击「重载窗口」会重新启动当前窗口的扩展宿主。
 
 **升级 cpptools 之后要做什么？**
 通常什么都不用做：模块层按结构匹配，spawn 层只认协议帧。真失效了看日志定位 —— 这比补丁 VSIX
@@ -301,13 +282,14 @@ vscode-cpptools-companion/
 │  ├─ lsp-hook-test.js            # 拿真 cpptools.exe 做 A/B 协议测试
 │  ├─ module-hook-test.js         # 模块层测试（自动找本机 cpptools，找不到则降级）
 │  └─ settings.json               # 已签入，测试直接使用
+├─ .github/workflows/release.yml  # push tag 时自动打包并发布 Release
 ├─ ANALYSIS.md                    # 可行性分析 + 证据表
 ├─ LanguageCCPP_color_128x.png    # 图标源素材
 └─ cpptools-companion-1.0.0.vsix
 ```
 
 ```powershell
-# 打包
+# 打包（省略 -OutVsix 时按 package.json 的版本自动命名）
 & .\build-vsix.ps1
 
 # 模块层测试：自动在 ~/.cursor、~/.vscode 等目录找本机 cpptools，
@@ -318,6 +300,26 @@ node .\test\module-hook-test.js       # RESULT: PASS
 $env:USE_HOOK = '0'; node .\test\lsp-hook-test.js     # licenseBlocked: true
 $env:USE_HOOK = '1'; node .\test\lsp-hook-test.js     # licenseBlocked: false
 ```
+
+任一组出现请求超时或结果与预期不符时，脚本返回非零退出码。
+
+### 8.1 发布
+
+`.github/workflows/release.yml` 在推送 `v*` 形式的 tag 时自动执行：
+校验 tag、`extension/package.json`、`extension.vsixmanifest` 三处版本一致 →
+用 `build-vsix.ps1` 打包 → 校验包内条目 → 跑模块层测试 → 创建 GitHub Release 并附上 VSIX。
+
+```powershell
+# 发布新版本：先改两处版本号，再打 tag 推送
+#   extension/package.json          "version"
+#   extension.vsixmanifest          <Identity ... Version="..."/>
+git commit -am "Release 1.0.1"
+git tag v1.0.1
+git push origin main --tags
+```
+
+版本号不一致时工作流会在「Resolve version and tag」这一步直接失败，不会产出错误的包。
+也可以用 `workflow_dispatch` 手动触发，填入要发布的 tag。
 
 ## 9. 友情链接
 

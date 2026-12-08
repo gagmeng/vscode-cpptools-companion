@@ -4,48 +4,77 @@
     目录布局即 VSIX 根布局：
         extension.vsixmanifest
         [Content_Types].xml
-        extension/package.json, extension.js, lib/*.js, README.md
+        extension/package.json, extension.js, lib/*.js, README.md, LICENSE.txt
 #>
 param(
     [string]$SourceDir = $PSScriptRoot,
-    [string]$OutVsix = (Join-Path $PSScriptRoot 'cpptools-companion-1.0.0.vsix')
+    [string]$OutVsix
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$root = (Resolve-Path $SourceDir).Path.TrimEnd('\')
-foreach ($required in @('extension.vsixmanifest', '[Content_Types].xml', 'extension\package.json', 'extension\extension.js')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $root $required))) { throw "缺少 $required" }
+$root = (Resolve-Path -LiteralPath $SourceDir).ProviderPath
+$extensionRoot = Join-Path $root 'extension'
+$manifestPath = Join-Path $root 'extension.vsixmanifest'
+$contentTypesPath = Join-Path $root '[Content_Types].xml'
+$licensePath = Join-Path $root 'LICENSE'
+$packagePath = Join-Path $extensionRoot 'package.json'
+foreach ($required in @($manifestPath, $contentTypesPath, $licensePath, $packagePath, (Join-Path $extensionRoot 'extension.js'))) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "缺少 $required" }
 }
 
-if (Test-Path $OutVsix) { Remove-Item $OutVsix -Force }
-$tmp = [IO.Path]::ChangeExtension($OutVsix, '.zip')
-if (Test-Path $tmp) { Remove-Item $tmp -Force }
+$package = Get-Content -LiteralPath $packagePath -Raw -Encoding UTF8 | ConvertFrom-Json
+$version = $package.version
+if ($version -isnot [string] -or [string]::IsNullOrWhiteSpace($version) -or
+    $version.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) {
+    throw 'extension/package.json 缺少可用于文件名的版本号'
+}
+[xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8
+$manifestVersion = $manifest.PackageManifest.Metadata.Identity.Version
+if ($manifestVersion -cne $version) {
+    throw "extension.vsixmanifest 的版本 ($manifestVersion) 与 extension/package.json ($version) 不一致"
+}
 
-$fs = [IO.File]::Open($tmp, [IO.FileMode]::CreateNew)
-$zip = New-Object System.IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
+if (-not $OutVsix) {
+    $OutVsix = Join-Path $PSScriptRoot "cpptools-companion-$version.vsix"
+}
+$OutVsix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutVsix)
+$outputDir = [IO.Path]::GetDirectoryName($OutVsix)
+$tempPath = Join-Path $outputDir ".vsix-build-$([guid]::NewGuid().ToString('N')).tmp"
+$extensionFiles = Get-ChildItem -LiteralPath $extensionRoot -Recurse -File -Exclude '.vsix-build-*.tmp' |
+    Where-Object { $_.FullName -ne $OutVsix }
+
+$compression = [IO.Compression.CompressionLevel]::Optimal
 try {
-    $files = @()
-    $files += Get-Item -LiteralPath (Join-Path $root 'extension.vsixmanifest')
-    $files += Get-Item -LiteralPath (Join-Path $root '[Content_Types].xml')
-    $files += Get-ChildItem -Path (Join-Path $root 'extension') -Recurse -File
-    foreach ($file in $files) {
-        $rel = $file.FullName.Substring($root.Length + 1).Replace('\', '/')
-        $entry = $zip.CreateEntry($rel, [IO.Compression.CompressionLevel]::Optimal)
-        $es = $entry.Open()
-        $in = [IO.File]::OpenRead($file.FullName)
-        $in.CopyTo($es)
-        $in.Dispose()
-        $es.Dispose()
-        Write-Host "  + $rel"
+    $zip = [IO.Compression.ZipFile]::Open($tempPath, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $manifestPath, 'extension.vsixmanifest', $compression)
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $contentTypesPath, '[Content_Types].xml', $compression)
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $licensePath, 'extension/LICENSE.txt', $compression)
+        foreach ($file in $extensionFiles) {
+            $relativePath = $file.FullName.Substring($extensionRoot.Length + 1).Replace('\', '/')
+            $entryPath = "extension/$relativePath"
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryPath, $compression)
+            Write-Host "  + $entryPath"
+        }
+    }
+    finally {
+        $zip.Dispose()
+    }
+
+    if ([IO.File]::Exists($OutVsix)) {
+        [IO.File]::Replace($tempPath, $OutVsix, [NullString]::Value)
+    }
+    else {
+        [IO.File]::Move($tempPath, $OutVsix)
     }
 }
 finally {
-    $zip.Dispose()
-    $fs.Dispose()
+    if ([IO.File]::Exists($tempPath)) {
+        [IO.File]::Delete($tempPath)
+    }
 }
 
-Move-Item -Path $tmp -Destination $OutVsix -Force
-Get-Item $OutVsix | Select-Object FullName, Length, LastWriteTime | Format-List
+Get-Item -LiteralPath $OutVsix | Select-Object FullName, Length, LastWriteTime | Format-List

@@ -32,7 +32,7 @@ cpptools.exe  initialize handler
 | 可下手的层 | 机制 | 是否采用 |
 | --- | --- | --- |
 | 模块加载 | `Module._extensions['.js']` 拦 cpptools 的 `dist/src/main.js`，`module._compile` 前替换源码里的 `name:` | ✅ 主用 |
-| 进程 spawn | hook `child_process.spawn`，换掉 `ChildProcess.stdin/stdout`，改写第一帧 `initialize` 再转发 | ✅ 兜底 |
+| 进程 spawn | hook `child_process.spawn`，通过 `ChildProcess.stdin` 的流代理改写第一帧 `initialize` 再转发 | ✅ 兜底 |
 | API 伪造 | 篡改 `vscode.env.appName` | ❌ 不可行：每个扩展拿到的 `env` 是各自新建的对象，改不到 cpptools 那一份 |
 | 依赖注入 | `extensionDependencies: ms-vscode.cpptools` | ❌ 反向：会把 cpptools **先**激活，正好输掉顺序 |
 
@@ -140,9 +140,8 @@ Cursor 扩展宿主日志（`exthost.log`）记录的激活结果：
 
 1. `*` + `onStartupFinished` 双事件，最早阶段激活；
 2. 严格**不**声明 `extensionDependencies`（否则 cpptools 抢先激活）；
-3. 万一真的后到：spawn hook 与模块加载无关，照样拦得住；再不行就 `taskkill /IM cpptools.exe`，
-   cpptools 的 `errorHandler.closed` 会 `recreateClients()` 重启客户端 → 新进程走 spawn hook；
-   仍不成就提示「重载窗口」一次。
+3. 模块已加载时，spawn hook 仍可处理新建的服务器进程。重启仅针对当前扩展宿主已跟踪的
+   cpptools 子进程，由 cpptools 自己重建客户端。无法重启或重启未生效时，提示用户重载当前窗口。
 
 `extensionKind: ["workspace"]` 是必须的：cpptools 跑在 workspace 扩展宿主里，
 Remote-SSH / WSL / Dev Container 场景下本扩展也要跟到远端去，才能共享同一个 `Module` / `child_process`。
