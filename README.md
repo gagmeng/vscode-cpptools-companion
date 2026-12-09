@@ -1,5 +1,7 @@
 # cpptools companion
 
+![cpptools companion：让 C/C++ 开发不再受限](https://raw.githubusercontent.com/gagmeng/vscode-cpptools-companion/main/docs/promo.png)
+
 > `ms-vscode.cpptools` 的运行时兼容扩展，面向 Cursor 等 VS Code 衍生宿主。
 
 - 扩展 ID：`local.cpptools-companion`
@@ -178,6 +180,8 @@ clientInfo: {
 
 ## 4. 安装与使用
 
+![Cursor 扩展面板中的 cpptools companion](https://raw.githubusercontent.com/gagmeng/vscode-cpptools-companion/main/docs/extension-panel.png)
+
 ### 4.1 安装
 
 在 Cursor 里：`Ctrl+Shift+X` → 扩展面板右上角 `...` → **Install from VSIX…** → 选
@@ -280,6 +284,9 @@ vscode-cpptools-companion/
 │  ├─ extension-lifecycle-test.js # 扩展生命周期测试
 │  ├─ server-initialization-test.js # 服务器初始化响应测试
 │  └─ settings.json               # 已签入，测试直接使用
+├─ docs/
+│  ├─ promo.png                   # 顶部宣传图
+│  └─ extension-panel.png         # 扩展面板截图
 ├─ .github/workflows/release.yml  # push tag 时自动打包并发布 Release
 ├─ ANALYSIS.md                    # 可行性分析 + 证据表
 ├─ LanguageCCPP_color_128x.png    # 图标源素材
