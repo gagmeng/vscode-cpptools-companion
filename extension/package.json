@@ -3,7 +3,7 @@
   "displayName": "cpptools companion",
   "description": "让 ms-vscode.cpptools 在非微软宿主（Cursor、Windsurf、VSCodium、Trae 等）里正常启动语言服务，不修改 cpptools 的任何安装文件。",
   "icon": "icon.png",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "local",
   "license": "MIT",
   "engines": {

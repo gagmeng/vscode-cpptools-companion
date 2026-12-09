@@ -195,7 +195,7 @@ cmd /c "`"$cli`" --install-extension `"<官方 cpptools 的 vsix 路径>`" --for
 
 ```
 vscode-cpptools-companion/
-├─ cpptools-companion-1.0.1.vsix       打包产物
+├─ cpptools-companion-1.0.2.vsix       打包产物
 ├─ build-vsix.ps1                      重新打包（zip 条目用 / 分隔）
 ├─ make-icon.py                        由 LanguageCCPP_color_128x.png 生成 icon.png
 ├─ LanguageCCPP_color_128x.png         图标源素材
