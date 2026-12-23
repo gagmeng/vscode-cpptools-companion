@@ -7,7 +7,7 @@
 > A runtime compatibility extension for `ms-vscode.cpptools`, targeting Cursor and other VS Code-derived hosts.
 
 - Extension ID: `gagmeng.cpptools-companion`
-- Version: `1.0.4`
+- Version: `1.0.5`
 - Distribution: single-file VSIX, no runtime dependencies, network requests, or telemetry
 - Historical real-machine record: Windows x64 local workspace, Cursor 3.33.23 (window title Grok Build) and `ms-vscode.cpptools` 1.36.0. See [End-to-end logs](#35-historical-end-to-end-logs)
 
@@ -192,7 +192,7 @@ Install from [Open VSX](https://open-vsx.org/extension/gagmeng/cpptools-companio
 such as Cursor, Windsurf, VSCodium, and Trae), or install the VSIX directly:
 
 In Cursor: `Ctrl+Shift+X` → the `...` button at the top right of the Extensions view → **Install from VSIX…** → select
-`cpptools-companion-1.0.4.vsix`.
+`cpptools-companion-1.0.5.vsix`.
 
 Command-line install:
 
@@ -202,7 +202,7 @@ $cli = "$env:LOCALAPPDATA\Programs\cursor\resources\app\bin\cursor.cmd"
 cmd /c "`"$cli`" --install-extension gagmeng.cpptools-companion"
 
 # Or install a local VSIX
-cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.4.vsix`" --force"
+cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.5.vsix`" --force"
 
 # VS Code / VSCodium are the same: replace $cli with their bin\code.cmd
 ```
@@ -289,7 +289,7 @@ vscode-cpptools-companion/
 │  ├─ extension.js                # activation, order watching, config hot-reload, command registration
 │  ├─ lib/hostpatch.js            # two hook layers + LSP frame rewrite + runtime toggle
 │  ├─ icon.png
-│  └─ README.md                   # Chinese copy of README_CN.md (shown on Open VSX)
+│  └─ README.md                   # English copy of README.md (shown on Open VSX)
 ├─ test/
 │  ├─ lsp-hook-test.js            # A/B protocol test against real cpptools.exe
 │  ├─ module-hook-test.js         # module layer test (auto-locates local cpptools, falls back)
@@ -302,7 +302,7 @@ vscode-cpptools-companion/
 ├─ .github/workflows/release.yml  # packages and publishes Release on tag push
 ├─ ANALYSIS.md                    # feasibility analysis + evidence
 ├─ LanguageCCPP_color_128x.png    # icon source asset
-└─ cpptools-companion-1.0.4.vsix
+└─ cpptools-companion-1.0.5.vsix
 ```
 
 Running the tests requires Node.js with `node --test` support. The A/B tests using the real server apply to `ms-vscode.cpptools` 1.36.0 on Windows.
@@ -338,8 +338,8 @@ creates a GitHub Release with the VSIX attached.
 # To release a new version: first update the version and publisher, then tag and push
 #   extension/package.json          "version", "publisher"
 #   extension.vsixmanifest          <Identity ... Version="..." Publisher="..."/>
-git commit -am "Release 1.0.4"
-git tag v1.0.4
+git commit -am "Release 1.0.5"
+git tag v1.0.5
 git push origin main --tags
 ```
 

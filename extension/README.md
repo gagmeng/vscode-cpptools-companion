@@ -2,92 +2,94 @@
 
 [English](https://github.com/gagmeng/vscode-cpptools-companion/blob/main/README.md) | [简体中文](https://github.com/gagmeng/vscode-cpptools-companion/blob/main/README_CN.md)
 
-![cpptools companion：让 C/C++ 开发不再受限](https://raw.githubusercontent.com/gagmeng/vscode-cpptools-companion/main/docs/promo.png)
+![cpptools companion: Unlock C/C++ development](https://raw.githubusercontent.com/gagmeng/vscode-cpptools-companion/main/docs/promo.png)
 
-> `ms-vscode.cpptools` 的运行时兼容扩展，面向 Cursor 等 VS Code 衍生宿主。
+> A runtime compatibility extension for `ms-vscode.cpptools`, targeting Cursor and other VS Code-derived hosts.
 
-- 扩展 ID：`gagmeng.cpptools-companion`
-- 版本：`1.0.4`
-- 分发格式：单文件 VSIX，无运行时依赖、网络请求或遥测
-- 历史实机记录：Windows x64 本地工作区，Cursor 3.33.23（窗口名称为 Grok Build）与 `ms-vscode.cpptools` 1.36.0。见 [端到端日志](#35-历史端到端日志)
-
----
-
-## 目录
-
-1. [你会遇到的症状](#1-你会遇到的症状)
-2. [它到底卡在哪：原理](#2-它到底卡在哪原理)
-3. [本扩展怎么绕过去：实现细节](#3-本扩展怎么绕过去实现细节)
-4. [安装与使用](#4-安装与使用)
-5. [验证是否生效](#5-验证是否生效)
-6. [设置项与命令](#6-设置项与命令)
-7. [常见问题](#7-常见问题)
-8. [自己构建与测试](#8-自己构建与测试)
-9. [友情链接](#9-友情链接)
-10. [免责声明](#10-免责声明)
+- Extension ID: `gagmeng.cpptools-companion`
+- Version: `1.0.5`
+- Distribution: single-file VSIX, no runtime dependencies, network requests, or telemetry
+- Historical real-machine record: Windows x64 local workspace, Cursor 3.33.23 (window title Grok Build) and `ms-vscode.cpptools` 1.36.0. See [End-to-end logs](#35-historical-end-to-end-logs)
 
 ---
 
-## 1. 你会遇到的症状
+## Table of Contents
 
-在 Cursor 等宿主里装完官方 C/C++ 扩展，打开任意 `.cpp` 文件，会弹一个窗口：
+1. [Symptoms you will encounter](#1-symptoms-you-will-encounter)
+2. [Where it gets stuck: how it works](#2-where-it-gets-stuck-how-it-works)
+3. [How this extension works around it: implementation details](#3-how-this-extension-works-around-it-implementation-details)
+4. [Installation and usage](#4-installation-and-usage)
+5. [Verifying it works](#5-verifying-it-works)
+6. [Settings and commands](#6-settings-and-commands)
+7. [FAQ](#7-faq)
+8. [Building and testing locally](#8-building-and-testing-locally)
+9. [Friendly link](#9-friendly-link)
+10. [Disclaimer](#10-disclaimer)
+
+---
+
+## 1. Symptoms you will encounter
+
+After installing the official C/C++ extension in Cursor or another host, opening any `.cpp` file shows a pop-up window:
 
 > The C/C++ extension may be used only with Microsoft Visual Studio, Visual Studio for Mac,
 > Visual Studio Code, Azure DevOps, Team Foundation Server, and successor Microsoft products
 > and services to develop and test your applications.
 
-紧接着：IntelliSense、跳转定义、错误波浪线、格式化 —— 全部失效；
-任务管理器里 `cpptools.exe` 起来一下又消失。扩展本身没有报错，因为它「以为」自己只是被策略拒绝了。
+Then: IntelliSense, Go to Definition, error squiggles, and formatting all stop working;
+`cpptools.exe` starts briefly and disappears in Task Manager. The extension itself reports no error
+because it "thinks" it was simply rejected by policy.
 
-## 2. 它到底卡在哪：原理
+## 2. Where it gets stuck: how it works
 
-`ms-vscode.cpptools` 的智能感知不是 TypeScript 写的，而是一个独立的语言服务器进程
-`extension/bin/cpptools.exe`（闭源二进制）。扩展端启动它、走 LSP over stdio 通信：
+IntelliSense in `ms-vscode.cpptools` is not written in TypeScript. It is a standalone language server process,
+`extension/bin/cpptools.exe` (a closed-source binary). The extension starts it and communicates over LSP on stdio:
 
 ```
-扩展（客户端）                                    cpptools.exe（服务器）
+Extension (client)                                 cpptools.exe (server)
      │  spawn --stdio                                │
      ├──────────────────────────────────────────────►│
-     │  initialize { clientInfo: { name: <宿主名> }} │   ← 唯一的判定点
+     │  initialize { clientInfo: { name: <host> } }  │   ← the only check
      │                                               │
      │                                  name ∈ { "Visual Studio Code",
      │                                           "Visual Studio Code - Insiders" } ?
      │                                               │
-     │            否 ←───────────────────────────────┤  是
+     │            No ←───────────────────────────────┤  Yes
      │  InitFailed                                  │
-     │  cpptools/showMessageWindow(license 文本)     │
+     │  cpptools/showMessageWindow(license text)    │
      │  cpptools/initialize → { shouldShutdown:true }│
      │◄──────────────────────────────────────────────┤
-     ├── 停掉客户端，IntelliSense 全灭                 │
+     ├── stops the client, IntelliSense dies          │
 ```
 
-三个关键事实（都是实测出来的，不是猜的）：
+Three key facts (all measured, not guessed):
 
-1. **判定只看 `clientInfo.name` 一个字段。** 这个名字由打包进 cpptools 的
-   vscode-languageclient 自动填成 `vscode.env.appName`，在 Cursor 里就是 `"Cursor"`，
-   在 Windsurf 里是 `"Windsurf"`……总之不在白名单。
-2. **`VSCODE_PID`、父进程名、可执行文件路径都不参与判定**，只进遥测（而且是哈希过的）。
-   所以「伪造父进程 / 改 PID」这类思路没有意义。
-3. **判定发生在服务器进程里，不在扩展 JS 里。** 所以在扩展侧改配置、改设置、改环境变量都没用
-   —— 除非改到发出去的那一帧数据本身。想直接篡改 `vscode.env.appName` 也不行：
-   每个扩展拿到的 `env` 是各自新建的对象，改不到 cpptools 那一份。
+1. **The check only looks at one field: `clientInfo.name`.** This name is filled in automatically by the
+   vscode-languageclient bundled with cpptools from `vscode.env.appName`: `"Cursor"` in Cursor,
+   `"Windsurf"` in Windsurf… none of them are on the allowlist.
+2. **`VSCODE_PID`, the parent process name, and the executable path do not participate in the check**;
+   they only go into telemetry (hashed). So ideas like "fake the parent process / change the PID" are meaningless.
+3. **The check happens inside the server process, not in the extension JS.** So changing configuration,
+   settings, or environment variables on the extension side does not help — unless you change the data in the
+   frame actually sent over the wire. Tampering with `vscode.env.appName` directly does not work either:
+   each extension gets its own newly created `env` object, and you cannot reach cpptools' copy.
 
-实测对照（同一个真 `cpptools.exe`，客户端自称 `Cursor`，只切换有没有钩子）：
+Measured comparison (the same real `cpptools.exe`, client identifies itself as `Cursor`, toggling only whether the hook is present):
 
-| | license 弹窗 | `cpptools/initialize.shouldShutdown` | 遥测 |
+| | license pop-up | `cpptools/initialize.shouldShutdown` | telemetry |
 | --- | --- | --- | --- |
-| 无钩子 | ✅ 弹出 | `true` | `CppToolsInitialize` + `InitFailed` |
-| 有钩子 | ❌ 不弹 | `false` | 只有 `CppToolsInitialize` |
+| No hook | ✅ shown | `true` | `CppToolsInitialize` + `InitFailed` |
+| With hook | ❌ not shown | `false` | `CppToolsInitialize` only |
 
-## 3. 本扩展怎么绕过去：实现细节
+## 3. How this extension works around it: implementation details
 
-判定读的是**线上的数据**，那就改数据。本扩展在扩展宿主进程里装两层钩子：
+The check reads **data on the wire**, so change the data. This extension installs two layers of hooks in the extension host process:
 
-### 3.1 第一层：模块加载钩子（主用）
+### 3.1 Layer 1: module load hook (primary)
 
-模块钩子依据已安装的 `ms-vscode.cpptools` 清单定位 JavaScript 入口，并在加载时检查源码。
+The module hook locates the JavaScript entry point from the installed `ms-vscode.cpptools` manifest and checks the source when it is loaded.
 
-`transformBundleSource` 的目标是打包产物里这一段：
+`transformBundleSource` targets this section of the bundled output:
 
 ```js
 clientInfo: {
@@ -96,270 +98,269 @@ clientInfo: {
 }
 ```
 
-匹配到预期结构时，钩子把 `name` 的值改为 `"Visual Studio Code"`，再从内存编译模块。
+When the expected structure matches, the hook changes the value of `name` to `"Visual Studio Code"` and compiles the module from memory.
 
-> 关键点：`module._compile(patched, filename)` 只是**用另一份字符串**编译，
-> `require.cache`、相对 `require`、`__dirname` 全部照常，磁盘上的文件哈希不变。
+> Key point: `module._compile(patched, filename)` simply compiles **a different string**;
+> `require.cache`, relative `require`, and `__dirname` all behave as usual, and the file hash on disk does not change.
 
-### 3.2 第二层：进程 spawn 钩子（兜底）
+### 3.2 Layer 2: process spawn hook (fallback)
 
-模块层依赖「本扩展先于 cpptools 被加载」。如果顺序输了、或者哪天 cpptools 换了打包方式，
-就用与源码形态无关的一层：
+The module layer depends on "this extension is loaded before cpptools". If that ordering is lost, or cpptools changes its packaging one day,
+a layer independent of the source shape is used:
 
-`attachRewrite` 对新启动的 cpptools 语言服务器输入做**帧级**处理。
+`attachRewrite` processes the input of a newly started cpptools language server at the **frame level**.
 
 ```
-客户端写入 → [解析 Content-Length 分帧] → 改写初始化帧 → 服务器 stdin
-服务器 stdout → 客户端读取
+Client writes → [parse Content-Length frames] → rewrite initialize frame → server stdin
+Server stdout → client reads
 ```
 
-改写逻辑只有三个动作：
+The rewrite logic does only three things:
 
-1. 缓冲到凑齐 `\r\n\r\n` + `Content-Length` 指定的字节数；
-2. `JSON.parse` 帧体，若 `method === "initialize"` 就把 `params.clientInfo.name` 换成
-   `"Visual Studio Code"`，再 `JSON.stringify` 回去；
-3. 重算 `Content-Length`，写回服务器 stdin。后续帧原样透传。
+1. Buffer until `\r\n\r\n` plus the number of bytes specified by `Content-Length` are available;
+2. `JSON.parse` the frame body; if `method === "initialize"`, replace `params.clientInfo.name` with
+   `"Visual Studio Code"`, then `JSON.stringify` back;
+3. Recalculate `Content-Length` and write it back to the server's stdin. Subsequent frames pass through unchanged.
 
-输入转发遵循服务器 stdin 的背压信号。扩展观察 `cpptools/initialize` 的响应，用于确认服务器初始化是否成功。
+Input forwarding follows the server stdin backpressure signal. The extension observes the `cpptools/initialize` response to confirm whether server initialization succeeded.
 
-### 3.3 为什么是两层，而不是一层
+### 3.3 Why two layers instead of one
 
-| | 模块层 | spawn 层 |
+| | Module layer | Spawn layer |
 | --- | --- | --- |
-| 拦截点 | cpptools 的入口模块加载时 | 语言服务器进程创建时 |
-| 依赖 | 入口模块中 `clientInfo` 的结构 | 服务器使用已识别的 `spawn` 路径和 stdio 帧协议 |
-| 覆盖 | 首次加载 | 正常启动和重启后创建的新进程 |
+| Interception point | When the cpptools entry module loads | When the language server process is created |
+| Depends on | Structure of `clientInfo` in the entry module | Server using a recognized `spawn` path and the stdio frame protocol |
+| Coverage | Initial load | New processes created on normal startup and restart |
 
-两层都命中也不会出问题：第二次改写的值和已经改好的值相同，幂等。
+Both layers matching at the same time is harmless: the second rewrite writes the same value that is already there — idempotent.
 
-### 3.4 激活顺序与自动恢复
+### 3.4 Activation order and automatic recovery
 
-| 触发点 | 谁先 | 说明 |
+| Trigger | Who goes first | Notes |
 | --- | --- | --- |
-| `*`、`onStartupFinished` | 本扩展 | 在扩展宿主启动时安装钩子 |
-| `onLanguage:c` / `cpp` / `cuda-cpp` | 两者同时 | 声明了与 cpptools 相同的语言事件，同一起跑线 |
+| `*`, `onStartupFinished` | This extension | Installs hooks when the extension host starts |
+| `onLanguage:c` / `cpp` / `cuda-cpp` | Both at once | Declares the same language events as cpptools, same starting line |
 
-恢复窗口时，已打开的 `.cpp` 会先触发 `onLanguage:cpp`，此时两者同时被唤醒。
-本扩展只有几 KB，加载远快于 6 MB 的 cpptools，因此通常能先装好钩子
-（实测日志：本扩展激活时 cpptools 尚未激活）。若某些宿主派发顺序不同、
-本扩展仍然晚到，日志里会看到 `安装钩子时 cpptools: … 已激活（本扩展到得较晚）`。
+When restoring a window, an already-open `.cpp` triggers `onLanguage:cpp` first, waking both at the same time.
+This extension is only a few KB and loads much faster than the ~6 MB cpptools, so it usually installs its hooks first
+(measured log: cpptools was not yet active when this extension activated). If some host dispatches in a different order
+and this extension still arrives late, the log shows `安装钩子时 cpptools: … 已激活（本扩展到得较晚）`.
 
-在监视窗口内，自动恢复要求 cpptools 已激活，且有打开的 C/C++ 文档启用了 IntelliSense。
-如果当前扩展宿主尚未跟踪到服务器，会预留 8 秒供正常启动。已跟踪的服务器可以使用剩余监视时间完成初始化。
-监视结束后，启用的钩子仍会处理新加载的模块和新启动的服务器。
+Within the watch window, automatic recovery requires cpptools to be active and an open C/C++ document with IntelliSense enabled.
+If the current extension host is not yet tracking a server, 8 seconds are reserved for a normal startup. Tracked servers can use the remaining watch time to complete initialization.
+After the watch ends, enabled hooks still handle newly loaded modules and newly started servers.
 
-重启优先作用于当前扩展宿主已跟踪的 cpptools 子进程，由 cpptools 自身重新创建客户端和服务器。
-若一个都追踪不到，会退回按映像名结束 `cpptools*.exe`（旧版验证过的路径），
-让 cpptools 判定崩溃后重建客户端。发出重启信号后最多等待 15 秒，
-直到新进程成功响应 `cpptools/initialize`；等待超时才会提示重载当前窗口。
+Restart first targets cpptools child processes tracked by the current extension host, and cpptools itself recreates the client and server.
+If none can be tracked, it falls back to killing `cpptools*.exe` by image name (the path verified in older versions),
+letting cpptools detect the crash and rebuild the client. After signaling the restart it waits up to 15 seconds
+for a new process to successfully respond to `cpptools/initialize`; only when the wait times out does it prompt to reload the current window.
 
-> 注意：按映像名结束进程会作用于本机所有同名进程，包括其它编辑器窗口正在使用的
-> `cpptools.exe`。这是为了覆盖「本扩展晚于 cpptools 激活、服务器早已被拒绝退出」
-> 这类没有活进程可操作的场景。
+> Note: killing processes by image name affects all processes with the same name on this machine, including
+> `cpptools.exe` being used by other editor windows. This covers the scenario where "this extension activates after cpptools
+> and the server was already rejected and exited", where there is no live process to operate on.
 
-本扩展声明 `extensionKind: ["workspace"]`。两个扩展需要运行在同一个 Node.js 扩展宿主中。
+This extension declares `extensionKind: ["workspace"]`. Both extensions need to run in the same Node.js extension host.
 
-### 3.5 历史端到端日志
+### 3.5 Historical end-to-end logs
 
-以下日志来自改名为 `cpptools-companion` 后的 Windows 本地实机复测。
-当时使用 Cursor 3.33.23，`ms-vscode.cpptools@1.36.0` 的 `dist/src/main.js` 是**官方原文**
-（`name: vscode_1.env.appName,` 计 1 处，`name: "Visual Studio Code",` 计 0 处），
-只装 `local.cpptools-companion@1.0.0`，打开一个含 `.cpp` 的文件夹工作区。
+The following logs come from a real-machine retest on Windows after renaming the extension to `cpptools-companion`.
+At that time Cursor 3.33.23 was used, `ms-vscode.cpptools@1.36.0`'s `dist/src/main.js` was the **official original**
+(`name: vscode_1.env.appName,` appears once, `name: "Visual Studio Code",` appears 0 times),
+only `local.cpptools-companion@1.0.0` was installed, and a folder workspace containing `.cpp` was opened.
 
 ```
 09:44:36  activate v1.0.0 | appName="Cursor"
 09:44:36  hooks 就绪 (module=0, spawn=0)
 09:46:07  监视结束：module=0, spawn=0
-09:48:45  module hook: 已改写 ...\ms-vscode.cpptools-1.36.0\dist\src\main.js   ← 内存里改的
+09:48:45  module hook: 已改写 ...\ms-vscode.cpptools-1.36.0\dist\src\main.js   ← rewritten in memory
 ```
 
-`module hook` 命中后，`cpptools.exe` / `cpptools-srv` / `cpptools-srv2` 启动并持续存活
-（峰值 `cpptools.exe` ×2、`srv` ×1、`srv2` ×9，随后按空闲回收缩减到 `exe` ×2、`srv` ×1、`srv2` ×2）。
+After the `module hook` hit, `cpptools.exe` / `cpptools-srv` / `cpptools-srv2` started and stayed alive
+(peaks observed: `cpptools.exe` ×2, `srv` ×1, `srv2` ×9; later reduced by idle reclamation to `exe` ×2, `srv` ×1, `srv2` ×2).
 
-事后复查磁盘：`name: vscode_1.env.appName,` 仍为 1 处，`name: "Visual Studio Code",` 为 0 处 —— 文件从未被改动。
+Rechecking the disk afterwards: `name: vscode_1.env.appName,` was still 1 occurrence, `name: "Visual Studio Code",` was 0 occurrences — the file was never modified.
 
-> 这次复测打开 `.cpp` 文件时，默认 90 秒的监视窗口已经结束。模块钩子仍在工作，因此处理了随后加载的 cpptools 模块。
+> In this retest, when the `.cpp` file was opened, the default 90-second watch window had already ended. The module hook kept working and therefore processed the cpptools module loaded afterwards.
 
-## 4. 安装与使用
+## 4. Installation and usage
 
-![Cursor 扩展面板中的 cpptools companion](https://raw.githubusercontent.com/gagmeng/vscode-cpptools-companion/main/docs/extension-panel.png)
+![cpptools companion in the Cursor extension view](https://raw.githubusercontent.com/gagmeng/vscode-cpptools-companion/main/docs/extension-panel.png)
 
-### 4.1 安装
+### 4.1 Installation
 
-从 [Open VSX](https://open-vsx.org/extension/gagmeng/cpptools-companion) 安装（支持 Open VSX 的编辑器，
-如 Cursor、Windsurf、VSCodium、Trae），或直接安装 VSIX：
+Install from [Open VSX](https://open-vsx.org/extension/gagmeng/cpptools-companion) (editors that support Open VSX,
+such as Cursor, Windsurf, VSCodium, and Trae), or install the VSIX directly:
 
-在 Cursor 里：`Ctrl+Shift+X` → 扩展面板右上角 `...` → **Install from VSIX…** → 选
-`cpptools-companion-1.0.4.vsix`。
+In Cursor: `Ctrl+Shift+X` → the `...` button at the top right of the Extensions view → **Install from VSIX…** → select
+`cpptools-companion-1.0.5.vsix`.
 
-命令行安装：
+Command-line install:
 
 ```powershell
-# 从 Open VSX 安装（Cursor）
+# Install from Open VSX (Cursor)
 $cli = "$env:LOCALAPPDATA\Programs\cursor\resources\app\bin\cursor.cmd"
 cmd /c "`"$cli`" --install-extension gagmeng.cpptools-companion"
 
-# 或安装本地 VSIX
-cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.4.vsix`" --force"
+# Or install a local VSIX
+cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.5.vsix`" --force"
 
-# VS Code / VSCodium 同理，把 $cli 换成各自的 bin\code.cmd
+# VS Code / VSCodium are the same: replace $cli with their bin\code.cmd
 ```
 
-装完**重载一次窗口**（`Ctrl+Shift+P` → `Developer: Reload Window`）。
-之后正常打开 `.cpp` 文件即可，不需要任何额外操作。
+After installing, **reload the window once** (`Ctrl+Shift+P` → `Developer: Reload Window`).
+Then open `.cpp` files as usual; no additional steps are needed.
 
-### 4.2 前置条件
+### 4.2 Prerequisites
 
-- 已安装官方 `ms-vscode.cpptools`（原版即可，**不需要**打补丁的 VSIX）；
-- 工作区处于**可信模式**（cpptools 声明了 `untrustedWorkspaces.supported: false`，
-  受限模式（Restricted Mode）下它根本不会激活，这不属于本扩展能处理的范围）。
+- The official `ms-vscode.cpptools` is installed (stock is fine, **no patched VSIX required**);
+- The workspace is in **Trusted Mode** (cpptools declares `untrustedWorkspaces.supported: false`,
+  so in Restricted Mode it does not activate at all; that is outside this extension's scope).
 
-### 4.3 卸载 / 回滚
+### 4.3 Uninstall / rollback
 
 ```powershell
 cmd /c "`"$cli`" --uninstall-extension gagmeng.cpptools-companion"
 ```
 
-卸载后行为立即回到原样（本扩展不改任何持久化状态）。若你同时装了补丁版 cpptools，
-卸掉本扩展也不影响补丁版继续工作。
+After uninstalling, behavior immediately returns to the original state (this extension does not modify any persistent state). If you also have the patched cpptools installed,
+removing this extension does not affect the patched version.
 
-## 5. 验证是否生效
+## 5. Verifying it works
 
-1. 打开启用了 IntelliSense 的 `.cpp` 文件，尝试 C/C++ 补全或跳转定义，确认当前文档的语言功能。
-2. 在命令面板运行 `cpptools companion: 显示状态`。输出窗口会显示两个钩子的计数，以及当前宿主跟踪的存活服务器和初始化成功的服务器数量。
-3. 在 Windows 的 `%TEMP%\cpptools-companion.log` 查看诊断日志。其他系统使用扩展宿主的临时目录。初始化成功表示存活服务器已成功响应 `cpptools/initialize`。
+1. Open a `.cpp` file with IntelliSense enabled and try C/C++ completion or Go to Definition to confirm language features in the current document.
+2. Run `cpptools companion: 显示状态` (Show Status) from the command palette. The output window shows the counts of both hooks, plus the number of live servers tracked by the current host and the number of successfully initialized servers.
+3. Check the diagnostic log at `%TEMP%\cpptools-companion.log` on Windows. On other systems use the extension host's temporary directory. Successfully initialized means a live server has successfully responded to `cpptools/initialize`.
 
-## 6. 设置项与命令
+## 6. Settings and commands
 
-| 设置 | 默认 | 说明 |
+| Setting | Default | Description |
 | --- | --- | --- |
-| `cpptoolsCompanion.enabled` | `true` | 关闭后停止后续改写，已加载的内存改写在重载窗口时清除。重新打开后钩子恢复工作 |
-| `cpptoolsCompanion.autoRestart` | `true` | 监视窗口内尝试恢复尚未成功初始化的语言服务。关闭后仍可手动重启 |
-| `cpptoolsCompanion.watchSeconds` | `90` | 自动恢复的监视时长（10–600 秒）。启用的钩子在监视结束后继续工作 |
+| `cpptoolsCompanion.enabled` | `true` | When off, stops further rewrites; in-memory rewrites already loaded are cleared when the window reloads. Turning it back on restores hook operation |
+| `cpptoolsCompanion.autoRestart` | `true` | Within the watch window, tries to recover a language service that has not successfully initialized. When off, manual restart still works |
+| `cpptoolsCompanion.watchSeconds` | `90` | Duration of automatic recovery watching (10–600 seconds). Enabled hooks keep working after the watch ends |
 
-| 命令 | 作用 |
+| Command | Purpose |
 | --- | --- |
-| `cpptools companion: 显示状态` | 显示宿主、配置、cpptools 状态、钩子计数、存活服务器和初始化成功的服务器数量 |
-| `cpptools companion: 重启 C/C++ 语言服务` | 重启当前宿主已跟踪的服务器并等待初始化结果。无法重启或等待超时时提示重载 |
+| `cpptools companion: 显示状态` (Show Status) | Displays host, configuration, cpptools state, hook counts, live servers, and successfully initialized servers |
+| `cpptools companion: 重启 C/C++ 语言服务` (Restart C/C++ Language Server) | Restarts the server tracked by the current host and waits for the initialization result. Prompts to reload if it cannot restart or times out |
 
-手动重启要求至少一个工作区文件夹或已打开的独立 C/C++ 文档启用了 IntelliSense。
-未打开文件夹时，也可以使用全局 IntelliSense 设置。
+Manual restart requires at least one workspace folder or an open standalone C/C++ document with IntelliSense enabled.
+When no folder is open, the global IntelliSense setting can also be used.
 
-> **从旧版升级的用户注意**：配置项前缀已由 `cpptoolsHostUnlock.*` 改为 `cpptoolsCompanion.*`。
-> 旧版写在 `settings.json` 里的 `"cpptoolsHostUnlock.enabled"` 等键**不会被读取**，
-> 需要手动改名，否则实际生效的是默认值。在新版设置界面里改一次会自动写成新键。
+> **Note for users upgrading from older versions**: the configuration prefix was changed from `cpptoolsHostUnlock.*` to `cpptoolsCompanion.*`.
+> Old keys such as `"cpptoolsHostUnlock.enabled"` in `settings.json` are **not read**;
+> rename them manually, otherwise the default values take effect. Changing a setting once in the new settings UI writes the new key automatically.
 
-## 7. 常见问题
+## 7. FAQ
 
-**装完没反应？**
-打开启用了 IntelliSense 的 C/C++ 文档，运行 `cpptools companion: 显示状态`，查看 cpptools 是否已激活及服务器是否已初始化。
-自动恢复的监视窗口结束后，仍可手动运行 `cpptools companion: 重启 C/C++ 语言服务`。
+**Nothing happens after installing?**
+Open a C/C++ document with IntelliSense enabled and run `cpptools companion: 显示状态` to check whether cpptools is active and whether the server has initialized.
+After the automatic recovery watch window ends, you can still run `cpptools companion: 重启 C/C++ 语言服务` manually.
 
-**收到「重载窗口」提示？**
-当前扩展宿主没有可重启的服务器，或重启后 15 秒内未收到新进程成功初始化的响应。
-点击「重载窗口」会重新启动当前窗口的扩展宿主。
+**Got the "Reload Window" prompt?**
+The current extension host has no restartable server, or no new process successfully responded to initialization within 15 seconds after restart.
+Clicking "Reload Window" restarts the extension host of the current window.
 
-**升级 cpptools 之后要做什么？**
-通常什么都不用做：模块层按结构匹配，spawn 层只认协议帧。真失效了看日志定位 —— 这比补丁 VSIX
-（每次升级都要重打一遍 `main.js`）省事。
+**What to do after upgrading cpptools?**
+Usually nothing: the module layer matches by structure and the spawn layer only recognizes protocol frames. If it really breaks, check the logs to locate it — less hassle than a patched VSIX
+(which requires re-patching `main.js` after every upgrade).
 
-**同时装了打补丁的 cpptools 会冲突吗？**
-不会。补丁版已经把源码改成白名单值，模块层此时不会命中；spawn 层改写的也是同一个值。幂等。
+**Will it conflict with a patched cpptools?**
+No. The patched version already changed the source to the allowlisted value, so the module layer does not match; the spawn layer rewrites the same value too. Idempotent.
 
-**Remote-SSH / WSL / Dev Container 里能用吗？**
-远端场景要求本扩展和 `ms-vscode.cpptools` 都安装并运行在同一个远端 Node.js 扩展宿主中。
-仓库内的端到端记录目前覆盖 Windows x64 上的 Cursor 本地工作区。Remote-SSH、WSL 和 Dev Container 的兼容性仍待验证。
+**Does it work in Remote-SSH / WSL / Dev Containers?**
+Remote scenarios require both this extension and `ms-vscode.cpptools` to be installed and running in the same remote Node.js extension host.
+The end-to-end records in this repository currently cover a local Windows x64 Cursor workspace. Remote-SSH, WSL, and Dev Container compatibility is still to be verified.
 
-**它会不会修改我的文件 / 联网？**
-不。内存里替换字符串 + 改写进程流；不写任何文件（除了自己的日志），不发任何网络请求。
-日志在 `%TEMP%\cpptools-companion.log`，超过 1 MB 时自动轮转为 `.log.old`。
+**Will it modify my files or access the network?**
+No. It replaces strings in memory and rewrites process streams; it writes no files (except its own log) and makes no network requests.
+The log is at `%TEMP%\cpptools-companion.log` and rotates to `.log.old` when it exceeds 1 MB.
 
-## 8. 自己构建与测试
+## 8. Building and testing locally
 
 ```
 vscode-cpptools-companion/
-├─ build-vsix.ps1                 # 打包：zip 条目用 / 分隔，PowerShell 5.1 可用
-├─ make-icon.py                   # 由 LanguageCCPP_color_128x.png 生成 icon.png
-├─ README.md                      # 英文说明（GitHub 默认首页）
-├─ README_CN.md                   # 中文说明
-├─ extension/                     # VSIX 里的 extension/ 目录
-│  ├─ package.json                # 扩展入口、激活事件、设置、命令和图标
-│  ├─ extension.js                # 激活、顺序监视、配置热更新、命令注册
-│  ├─ lib/hostpatch.js            # 两层钩子 + LSP 帧改写 + 运行时开关
+├─ build-vsix.ps1                 # packaging: zip entries use /, works on PowerShell 5.1
+├─ make-icon.py                   # generates icon.png from LanguageCCPP_color_128x.png
+├─ README.md                      # English documentation (GitHub default)
+├─ README_CN.md                   # Chinese documentation
+├─ extension/                     # the extension/ directory inside the VSIX
+│  ├─ package.json                # entry point, activation events, settings, commands, and icon
+│  ├─ extension.js                # activation, order watching, config hot-reload, command registration
+│  ├─ lib/hostpatch.js            # two hook layers + LSP frame rewrite + runtime toggle
 │  ├─ icon.png
-│  └─ README.md                   # README_CN.md 的副本（Open VSX 页面展示）
+│  └─ README.md                   # English copy of README.md (shown on Open VSX)
 ├─ test/
-│  ├─ lsp-hook-test.js            # 拿真 cpptools.exe 做 A/B 协议测试
-│  ├─ module-hook-test.js         # 模块层测试（自动找本机 cpptools，找不到则降级）
-│  ├─ extension-lifecycle-test.js # 扩展生命周期测试
-│  ├─ server-initialization-test.js # 服务器初始化响应测试
-│  └─ settings.json               # 已签入，测试直接使用
+│  ├─ lsp-hook-test.js            # A/B protocol test against real cpptools.exe
+│  ├─ module-hook-test.js         # module layer test (auto-locates local cpptools, falls back)
+│  ├─ extension-lifecycle-test.js # extension lifecycle test
+│  ├─ server-initialization-test.js # server initialization response test
+│  └─ settings.json               # committed; used directly by tests
 ├─ docs/
-│  ├─ promo.png                   # 顶部宣传图
-│  └─ extension-panel.png         # 扩展面板截图
-├─ .github/workflows/release.yml  # push tag 时自动打包并发布 Release
-├─ ANALYSIS.md                    # 可行性分析 + 证据表
-├─ LanguageCCPP_color_128x.png    # 图标源素材
-└─ cpptools-companion-1.0.4.vsix
+│  ├─ promo.png                   # promotional image at top
+│  └─ extension-panel.png         # extension panel screenshot
+├─ .github/workflows/release.yml  # packages and publishes Release on tag push
+├─ ANALYSIS.md                    # feasibility analysis + evidence
+├─ LanguageCCPP_color_128x.png    # icon source asset
+└─ cpptools-companion-1.0.5.vsix
 ```
 
-运行测试需要支持 `node --test` 的 Node.js。使用真实服务器的 A/B 用例适用于 Windows 上的 `ms-vscode.cpptools` 1.36.0。
+Running the tests requires Node.js with `node --test` support. The A/B tests using the real server apply to `ms-vscode.cpptools` 1.36.0 on Windows.
 
 ```powershell
-# 打包（省略 -OutVsix 时按 package.json 的版本自动命名）
+# Package (without -OutVsix, the name is derived from package.json version)
 & .\build-vsix.ps1
 
-# 模块层测试：自动在 ~/.cursor、~/.vscode 等目录找本机 cpptools，
-# 也可用 OFFICIAL_MAIN_JS 指定 main.js 路径；找不到时降级到假 bundle 用例。
+# Module layer test: automatically looks for local cpptools in ~/.cursor, ~/.vscode, etc.
+# You can also set OFFICIAL_MAIN_JS to the main.js path; falls back to a fake bundle case if not found.
 node .\test\module-hook-test.js       # RESULT: PASS
 
-# 自动恢复、重启和服务器初始化响应的测试
+# Automatic recovery, restart, and server initialization response tests
 node --test test/extension-lifecycle-test.js test/server-initialization-test.js
 
-# A/B 用例默认使用 Cursor 扩展目录里的 1.36.0。
-# 如果安装在别处，用 CPPTOOLS_EXE 指定同一版本可执行文件的绝对路径。
+# A/B tests default to 1.36.0 in the Cursor extensions directory.
+# If installed elsewhere, set CPPTOOLS_EXE to the absolute path of the executable for the same version.
 $env:USE_HOOK = '0'; node .\test\lsp-hook-test.js     # licenseBlocked: true
 $env:USE_HOOK = '1'; node .\test\lsp-hook-test.js     # licenseBlocked: false
 ```
 
-任一组出现请求超时或结果与预期不符时，脚本返回非零退出码。
+Each test group returns a non-zero exit code if requests time out or results do not match expectations.
 
-### 8.1 发布
+### 8.1 Publishing
 
-`.github/workflows/release.yml` 在推送 `v*` 形式的 tag 时自动执行：
-校验 tag、`extension/package.json`、`extension.vsixmanifest` 三处版本和发布者一致 →
-用 `build-vsix.ps1` 打包 → 校验包内条目 → 运行模块、生命周期和初始化响应测试 →
-用 `ovsx publish` 发布到 [Open VSX](https://open-vsx.org/extension/gagmeng/cpptools-companion)（需要仓库 secret `OVSXTOKEN`）→
-创建 GitHub Release 并附上 VSIX。
+`.github/workflows/release.yml` runs automatically when a tag matching `v*` is pushed:
+verifies that the tag, `extension/package.json`, and `extension.vsixmanifest` versions and publishers match →
+packages with `build-vsix.ps1` → verifies entries in the package → runs module, lifecycle, and initialization response tests →
+publishes to [Open VSX](https://open-vsx.org/extension/gagmeng/cpptools-companion) with `ovsx publish` (requires repository secret `OVSXTOKEN`) →
+creates a GitHub Release with the VSIX attached.
 
 ```powershell
-# 发布新版本：先改版本号和发布者，再打 tag 推送
-#   extension/package.json          "version"、"publisher"
+# To release a new version: first update the version and publisher, then tag and push
+#   extension/package.json          "version", "publisher"
 #   extension.vsixmanifest          <Identity ... Version="..." Publisher="..."/>
-git commit -am "Release 1.0.4"
-git tag v1.0.4
+git commit -am "Release 1.0.5"
+git tag v1.0.5
 git push origin main --tags
 ```
 
-版本号不一致时工作流会在「Resolve version and tag」这一步直接失败，不会产出错误的包。
-也可以用 `workflow_dispatch` 手动触发，填入要发布的 tag。
+If versions do not match, the workflow fails directly at the "Resolve version and tag" step and does not produce a bad package.
+You can also trigger it manually with `workflow_dispatch`, entering the tag to publish.
 
-## 9. 友情链接
+## 9. Friendly link
 
-- **[LINUX DO](https://linux.do/)** —— 中文技术社区，讨论开发、运维、折腾各种软件的地方。
-  本扩展的思路最早就是在社区里被反复问到的「Cursor 里 C++ 插件用不了」话题下整理出来的。
+- **[LINUX DO](https://linux.do/)** — a Chinese technical community for developers, operations folks, and tinkerers.
+  The idea for this extension originally came together under the frequently asked "C++ extension does not work in Cursor" discussions there.
 
-## 10. 免责声明
+## 10. Disclaimer
 
-1. 本扩展是**第三方独立作品**，与 Microsoft、Anysphere（Cursor）、VSCodium 及其关联方
-   **没有任何隶属、授权或背书关系**。
-2. 本扩展**不包含、不修改、不再分发** `ms-vscode.cpptools` 的任何二进制或源码。
-   它只在运行时改写本进程内存中的字符串与管道数据，磁盘上 cpptools 的文件保持原样（哈希不变）。
-   cpptools 的著作权与许可条款归 Microsoft 所有。
-3. 是否在非微软宿主上使用 cpptools、是否使用本扩展，请**自行判断并承担相应后果**，
-   包括但不限于你所在司法辖区法律、所在组织内部政策、以及 cpptools 许可条款可能带来的争议。
-   作者不对任何直接或间接后果负责。
-4. 软件按 **MIT 许可「原样」提供**，不附带任何明示或默示担保，包括适销性与特定用途适用性。
-   使用风险由使用者自负；因使用本扩展导致的任何数据丢失、工作中断、项目损失，作者不承担责任。
-5. 本扩展不收集、不上报任何数据，不含遥测、不含更新检查、不含网络请求。
-6. 若你是相关权利方并认为本项目存在不妥，请通过项目仓库的 issue 联系，作者会及时处理。
+1. This extension is an **independent third-party work** and has **no affiliation, authorization, or endorsement** with Microsoft, Anysphere (Cursor), VSCodium, or their affiliates.
+2. This extension **does not contain, modify, or redistribute** any binary or source code of `ms-vscode.cpptools`.
+   It only rewrites strings in this process's memory and pipe data at runtime; cpptools files on disk remain unchanged (hash unchanged).
+   The copyright and license terms of cpptools belong to Microsoft.
+3. Whether to use cpptools on non-Microsoft hosts and whether to use this extension is **up to you and at your own risk**,
+   including but not limited to legal issues in your jurisdiction, your organization's internal policies, and disputes that cpptools license terms may bring.
+   The author is not responsible for any direct or indirect consequences.
+4. The software is provided **"AS IS" under the MIT License**, without warranty of any kind, express or implied, including merchantability and fitness for a particular purpose.
+   You assume all risk; the author is not liable for any data loss, work interruption, or project loss caused by using this extension.
+5. This extension collects and reports no data; it has no telemetry, no update checks, and no network requests.
+6. If you are a rights holder and believe this project is inappropriate, contact us through an issue in the project repository and the author will address it promptly.
