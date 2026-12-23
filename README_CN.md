@@ -7,7 +7,7 @@
 > `ms-vscode.cpptools` 的运行时兼容扩展，面向 Cursor 等 VS Code 衍生宿主。
 
 - 扩展 ID：`gagmeng.cpptools-companion`
-- 版本：`1.0.3`
+- 版本：`1.0.4`
 - 分发格式：单文件 VSIX，无运行时依赖、网络请求或遥测
 - 历史实机记录：Windows x64 本地工作区，Cursor 3.33.23（窗口名称为 Grok Build）与 `ms-vscode.cpptools` 1.36.0。见 [端到端日志](#35-历史端到端日志)
 
@@ -190,7 +190,7 @@ clientInfo: {
 如 Cursor、Windsurf、VSCodium、Trae），或直接安装 VSIX：
 
 在 Cursor 里：`Ctrl+Shift+X` → 扩展面板右上角 `...` → **Install from VSIX…** → 选
-`cpptools-companion-1.0.3.vsix`。
+`cpptools-companion-1.0.4.vsix`。
 
 命令行安装：
 
@@ -200,7 +200,7 @@ $cli = "$env:LOCALAPPDATA\Programs\cursor\resources\app\bin\cursor.cmd"
 cmd /c "`"$cli`" --install-extension gagmeng.cpptools-companion"
 
 # 或安装本地 VSIX
-cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.3.vsix`" --force"
+cmd /c "`"$cli`" --install-extension `"$PWD\cpptools-companion-1.0.4.vsix`" --force"
 
 # VS Code / VSCodium 同理，把 $cli 换成各自的 bin\code.cmd
 ```
@@ -300,7 +300,7 @@ vscode-cpptools-companion/
 ├─ .github/workflows/release.yml  # push tag 时自动打包并发布 Release
 ├─ ANALYSIS.md                    # 可行性分析 + 证据表
 ├─ LanguageCCPP_color_128x.png    # 图标源素材
-└─ cpptools-companion-1.0.3.vsix
+└─ cpptools-companion-1.0.4.vsix
 ```
 
 运行测试需要支持 `node --test` 的 Node.js。使用真实服务器的 A/B 用例适用于 Windows 上的 `ms-vscode.cpptools` 1.36.0。
@@ -336,8 +336,8 @@ $env:USE_HOOK = '1'; node .\test\lsp-hook-test.js     # licenseBlocked: false
 # 发布新版本：先改版本号和发布者，再打 tag 推送
 #   extension/package.json          "version"、"publisher"
 #   extension.vsixmanifest          <Identity ... Version="..." Publisher="..."/>
-git commit -am "Release 1.0.3"
-git tag v1.0.3
+git commit -am "Release 1.0.4"
+git tag v1.0.4
 git push origin main --tags
 ```
 
