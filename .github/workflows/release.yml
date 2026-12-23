@@ -43,6 +43,10 @@ jobs:
           if ($manifestVersion -cne $version) {
             throw "extension.vsixmanifest 的版本 ($manifestVersion) 与 package.json ($version) 不一致"
           }
+          $manifestPublisher = $manifest.PackageManifest.Metadata.Identity.Publisher
+          if ($manifestPublisher -cne $pkg.publisher) {
+            throw "extension.vsixmanifest 的 Publisher ($manifestPublisher) 与 package.json ($($pkg.publisher)) 不一致"
+          }
 
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
@@ -94,6 +98,25 @@ jobs:
           node --test .\test\extension-lifecycle-test.js .\test\server-initialization-test.js `
             .\test\server-path-match-test.js .\test\kill-by-image-test.js
           if ($LASTEXITCODE -ne 0) { throw '生命周期、握手、路径匹配或兜底重启测试失败' }
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Publish to Open VSX
+        shell: pwsh
+        env:
+          OVSX_PAT: ${{ secrets.OVSXTOKEN }}
+        run: |
+          $vsix = '${{ steps.meta.outputs.vsix }}'
+          if ([string]::IsNullOrWhiteSpace($env:OVSX_PAT)) {
+            throw '缺少仓库 secret OVSXTOKEN，无法发布到 Open VSX'
+          }
+          # 优先从环境变量读取 PAT，避免出现在命令行参数里。
+          # --skip-duplicate：重复执行同一 tag 时，已发布版本不会让工作流失败。
+          npx --yes ovsx@1.5.0 publish $vsix --skip-duplicate
+          if ($LASTEXITCODE -ne 0) { throw '发布到 Open VSX 失败' }
 
       - name: Create release
         shell: pwsh
