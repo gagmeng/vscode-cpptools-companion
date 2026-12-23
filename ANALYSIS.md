@@ -44,7 +44,7 @@ cpptools.exe  initialize handler
 | 无 hook（对照） | ✅ 弹出（`cpptools/showMessageWindow`） | `true` | `CppToolsInitialize`, `InitFailed` |
 | 有 hook | ❌ 不弹 | `false` | 只有 `CppToolsInitialize` |
 
-测试入口为 `test/lsp-hook-test.js`，运行方式见 [README 的构建与测试](README.md#8-自己构建与测试)。
+测试入口为 `test/lsp-hook-test.js`，运行方式见 [README_CN 的构建与测试](README_CN.md#8-自己构建与测试)。
 
 ### 2.2 模块层测试
 
@@ -201,7 +201,8 @@ vscode-cpptools-companion/
 ├─ LanguageCCPP_color_128x.png         图标源素材
 ├─ extension.vsixmanifest
 ├─ [Content_Types].xml
-├─ README.md                           用户向说明
+├─ README.md                           英文用户向说明（GitHub 默认首页）
+├─ README_CN.md                        中文用户向说明
 ├─ ANALYSIS.md                         本文
 ├─ LICENSE                             MIT
 ├─ .gitignore
@@ -209,7 +210,7 @@ vscode-cpptools-companion/
 │  ├─ package.json                     activationEvents: *, onLanguage:{c,cpp,cuda-cpp}, extensionKind: workspace
 │  ├─ icon.png                         256x256 扩展图标
 │  ├─ extension.js                     激活、监视、配置热更新、两个命令
-│  ├─ README.md                        与根 README 同源
+│  ├─ README.md                        README_CN.md 的副本（Open VSX 页面展示）
 │  └─ lib/hostpatch.js                 模块钩子 + spawn 钩子 + 帧改写 + 运行时开关
 └─ test/
    ├─ lsp-hook-test.js                 真 cpptools.exe 的 A/B 协议测试

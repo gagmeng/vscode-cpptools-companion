@@ -1,5 +1,7 @@
 # cpptools companion
 
+[English](https://github.com/gagmeng/vscode-cpptools-companion/blob/main/README.md) | [简体中文](https://github.com/gagmeng/vscode-cpptools-companion/blob/main/README_CN.md)
+
 ![cpptools companion：让 C/C++ 开发不再受限](https://raw.githubusercontent.com/gagmeng/vscode-cpptools-companion/main/docs/promo.png)
 
 > `ms-vscode.cpptools` 的运行时兼容扩展，面向 Cursor 等 VS Code 衍生宿主。
@@ -278,12 +280,14 @@ cmd /c "`"$cli`" --uninstall-extension gagmeng.cpptools-companion"
 vscode-cpptools-companion/
 ├─ build-vsix.ps1                 # 打包：zip 条目用 / 分隔，PowerShell 5.1 可用
 ├─ make-icon.py                   # 由 LanguageCCPP_color_128x.png 生成 icon.png
+├─ README.md                      # 英文说明（GitHub 默认首页）
+├─ README_CN.md                   # 中文说明
 ├─ extension/                     # VSIX 里的 extension/ 目录
 │  ├─ package.json                # 扩展入口、激活事件、设置、命令和图标
 │  ├─ extension.js                # 激活、顺序监视、配置热更新、命令注册
 │  ├─ lib/hostpatch.js            # 两层钩子 + LSP 帧改写 + 运行时开关
 │  ├─ icon.png
-│  └─ README.md                   # 与本文同源
+│  └─ README.md                   # README_CN.md 的副本（Open VSX 页面展示）
 ├─ test/
 │  ├─ lsp-hook-test.js            # 拿真 cpptools.exe 做 A/B 协议测试
 │  ├─ module-hook-test.js         # 模块层测试（自动找本机 cpptools，找不到则降级）
